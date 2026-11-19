@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import { fetcher } from '@/lib/swr';
@@ -39,6 +39,9 @@ const emptyWork = {
   extra: '0',
   quantity: '1',
 };
+
+// The stage that matches each worker's role, picked first in Record Old Entry.
+const STAGE_FOR_WORKER: Record<string, ProductionStage> = { CARPENTER: 'CARPENTER', CARVER: 'CARVING', POLISHER: 'POLISH' };
 
 const STAGE_LABEL: Record<ProductionStage, string> = { CARPENTER: 'Carpenter', CARVING: 'Carving', POLISH: 'Polish' };
 const STAGE_CHIP: Record<ProductionStage, ChipColor> = { CARPENTER: 'blue', CARVING: 'amber', POLISH: 'darkGreen' };
@@ -86,6 +89,12 @@ function CarpenterDetailContent() {
   } = useWhatsApp();
 
   const [workForm, setWorkForm] = useState(emptyWork);
+  // Start on this worker's own role; a stage picked by hand is kept.
+  const roleStage = STAGE_FOR_WORKER[carpenter?.workerType ?? ''] ?? 'CARPENTER';
+  const stagePicked = useRef(false);
+  useEffect(() => {
+    if (!stagePicked.current) setWorkForm((f) => ({ ...f, stage: roleStage }));
+  }, [roleStage]);
   const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
   const [workLookup, setWorkLookup] = useState<ModelNoLookup | null>(null);
   // What the last Model No lookup put into the form, so a new Model No can replace it.
@@ -215,7 +224,8 @@ function CarpenterDetailContent() {
         total,
         directRecord: true,
       });
-      setWorkForm(emptyWork);
+      setWorkForm({ ...emptyWork, stage: roleStage });
+      stagePicked.current = false;
       setWorkLookup(null);
       autoFilled.current = { productName: '', category: '', size: '' };
       mutate();
@@ -666,7 +676,15 @@ Please confirm receipt.`,
         {isSuperAdmin && (
         <form onSubmit={addWork} className="space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <select className="input" value={workForm.stage} onChange={(e) => setWorkForm((f) => ({ ...f, stage: e.target.value as ProductionStage }))}>
+            <select
+              className="input"
+              aria-label="Stage"
+              value={workForm.stage}
+              onChange={(e) => {
+                stagePicked.current = true;
+                setWorkForm((f) => ({ ...f, stage: e.target.value as ProductionStage }));
+              }}
+            >
               <option value="CARPENTER">Carpenter</option>
               <option value="CARVING">Carving</option>
               <option value="POLISH">Polish</option>
