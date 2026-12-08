@@ -251,3 +251,19 @@ main a.card:hover, main button.card:hover, main .card.cursor-pointer:hover {
 @media (prefers-reduced-motion: reduce) {
   .animate-page-in, .animate-fade-in, .animate-modal-pop, .animate-nav-pill, main .card { animation: none !important; transition: none !important; }
 }
+
+/* Sidebar menu scroll: thin glass scrollbar that brightens on hover, soft fade at the edges. */
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+}
+.sidebar-scroll:hover { scrollbar-color: rgba(255, 255, 255, 0.32) transparent; }
+.sidebar-scroll::-webkit-scrollbar { width: 6px; }
+.sidebar-scroll::-webkit-scrollbar-track { background: transparent; margin: 10px 0; }
+.sidebar-scroll::-webkit-scrollbar-button { display: none; height: 0; }
+.sidebar-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
+.sidebar-scroll:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.32); }
+.sidebar-scroll::-webkit-scrollbar-thumb:active { background: rgba(255, 255, 255, 0.5); }

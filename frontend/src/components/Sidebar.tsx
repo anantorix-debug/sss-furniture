@@ -76,7 +76,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <div className="relative h-px bg-gradient-to-r from-transparent via-white/15 to-transparent mx-4" />
 
-      <nav className="relative flex-1 px-2.5 py-3.5 space-y-0.5 overflow-y-auto">
+      <nav className="sidebar-scroll relative flex-1 min-h-0 px-2.5 py-3.5 space-y-0.5 overflow-y-auto overscroll-contain">
         <p className="text-[9px] font-semibold text-white/35 tracking-[1.4px] px-2 pb-1">MENU</p>
         {NAV_ITEMS.filter((item) => {
           if (!item.minRole) return true;
