@@ -11,6 +11,7 @@ import { InlineLoader } from '@/components/PageLoader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { InvestorsReport } from '@/components/investors/InvestorsReport';
+import { PeriodPicker, periodRange, periodText as periodTextOf, type PeriodKey } from '@/components/PeriodPicker';
 import { downloadPdf } from '@/lib/sharePdf';
 import { toast } from '@/lib/toast';
 import type { DeliveryStatus } from '@/types';
@@ -51,36 +52,6 @@ interface Overview {
 }
 
 // ---- periods ---------------------------------------------------------------
-type PeriodKey = 'this-month' | 'last-month' | 'last-3' | 'this-year' | 'all' | 'custom';
-const PERIODS: { key: PeriodKey; label: string }[] = [
-  { key: 'this-month', label: 'This month' },
-  { key: 'last-month', label: 'Last month' },
-  { key: 'last-3', label: 'Last 3 months' },
-  { key: 'this-year', label: 'This year' },
-  { key: 'all', label: 'All time' },
-  { key: 'custom', label: 'Custom dates' },
-];
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-function periodRange(key: PeriodKey, custom: { from: string; to: string }): { from: string; to: string } {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  switch (key) {
-    case 'this-month':
-      return { from: iso(new Date(y, m, 1)), to: iso(now) };
-    case 'last-month':
-      return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
-    case 'last-3':
-      return { from: iso(new Date(y, m - 2, 1)), to: iso(now) };
-    case 'this-year':
-      return { from: iso(new Date(y, 0, 1)), to: iso(now) };
-    case 'all':
-      return { from: '', to: '' };
-    default:
-      return custom;
-  }
-}
-
 // ₹ in Indian short form for axes: 1.2L, 3.4Cr, 45K.
 function shortRupees(v: number) {
   const a = Math.abs(v);
@@ -247,8 +218,7 @@ function ReportsContent() {
     }
   }
 
-  const periodText =
-    periodKey === 'all' ? 'all time' : range.from && range.to ? `${formatDate(range.from)} – ${formatDate(range.to)}` : range.from ? `from ${formatDate(range.from)}` : range.to ? `up to ${formatDate(range.to)}` : 'all time';
+  const periodText = periodTextOf(periodKey, range);
 
   return (
     <div className="space-y-6">
@@ -267,29 +237,8 @@ function ReportsContent() {
         </div>
       </div>
 
-      {/* Period picker - one row */}
-      <div className="flex flex-wrap items-center gap-2">
-        {PERIODS.map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            onClick={() => setPeriodKey(p.key)}
-            className={`rounded-full px-3.5 py-1.5 text-sm border transition-colors ${
-              periodKey === p.key ? 'bg-brand-700 border-brand-700 text-white' : 'bg-white border-brand-200 text-ink hover:border-brand-400'
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
-        {periodKey === 'custom' && (
-          <div className="flex items-center gap-2">
-            <input type="date" className="input !py-1.5 max-w-[160px]" value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />
-            <span className="text-ink-muted text-sm">to</span>
-            <input type="date" className="input !py-1.5 max-w-[160px]" value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} />
-          </div>
-        )}
-        {isLoading && <span className="text-xs text-ink-muted">Updating...</span>}
-      </div>
+      {/* Period picker - one row (same as the Investors page) */}
+      <PeriodPicker value={periodKey} onChange={setPeriodKey} custom={custom} onCustomChange={setCustom} busy={isLoading} />
 
       {!data ? (
         <InlineLoader />

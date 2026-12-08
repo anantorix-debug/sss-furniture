@@ -16,6 +16,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ActionsMenu } from '@/components/ActionsMenu';
 import { InlineLoader } from '@/components/PageLoader';
 import { InvestorPaymentForm, refreshInvestorData } from '@/components/investors/InvestorPaymentForm';
+import { PeriodPicker, periodRange, periodText, type PeriodKey } from '@/components/PeriodPicker';
 import type { Investor, InvestorTransaction, InvestorTransactionType, InvestmentKind } from '@/types';
 
 type View = 'ACTIVE' | 'COMPLETED' | 'ALL';
@@ -44,11 +45,25 @@ function emiFor(principal: number, monthlyRate: number, months: number) {
 const rateOf = (inv: Investor) => inv.rateText ?? `${inv.monthlyRate ?? 0}% / month`;
 const terms = (inv: Investor) => (inv.kind === 'BANK' ? `${rateOf(inv)} · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}` : rateOf(inv));
 
+/** Period figures from /investors/report: the same numbers the Investors section of Reports shows. */
+type PeriodFigures = { received: number; interestPaid: number; principalRepaid: number };
+type PeriodReport = { totals: { period: PeriodFigures }; rows: { id: string; period: PeriodFigures }[] };
+
 type PayTarget = { investorId: string; type?: InvestorTransactionType; entry?: InvestorTransaction };
 
 export default function InvestorsPage() {
   const [view, setView] = useState<View>('ACTIVE');
   const { data: all, isLoading } = useSWR<Investor[]>('/investors', fetcher);
+
+  // Same period buttons and dates as Reports, so the two pages tally.
+  const [periodKey, setPeriodKey] = useState<PeriodKey>('this-month');
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const range = periodRange(periodKey, custom);
+  const qs = new URLSearchParams({ ...(range.from ? { from: range.from } : {}), ...(range.to ? { to: range.to } : {}) });
+  const { data: report, isLoading: periodLoading } = useSWR<PeriodReport>(`/investors/report?${qs}`, fetcher, { keepPreviousData: true });
+  const periodOf = useMemo(() => new Map((report?.rows ?? []).map((r) => [r.id, r.period])), [report]);
+  const pt = report?.totals.period;
+  const shownPeriod = periodText(periodKey, range);
 
   const [form, setForm] = useState<Investor | 'new' | null>(null);
   const [pay, setPay] = useState<PayTarget | null>(null);
@@ -118,6 +133,21 @@ export default function InvestorsPage() {
           </div>
         </div>
 
+        <PeriodPicker value={periodKey} onChange={setPeriodKey} custom={custom} onCustomChange={setCustom} busy={periodLoading} />
+
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-brand-500 mb-2">
+            In this period · {shownPeriod} <span className="normal-case font-normal">(same as Reports → Investors &amp; Bank Finance)</span>
+          </p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <StatCard label="Received" accent="success" value={pt ? formatCurrency(pt.received) : '-'} sub="Principal / loan money taken in" />
+            <StatCard label="Interest Paid" value={pt ? formatCurrency(pt.interestPaid) : '-'} sub="Incl. the interest part of EMIs" />
+            <StatCard label="Principal Repaid" value={pt ? formatCurrency(pt.principalRepaid) : '-'} sub="Incl. the principal part of EMIs" />
+            <StatCard label="Total Paid Out" accent="warning" value={pt ? formatCurrency(pt.interestPaid + pt.principalRepaid) : '-'} sub="Interest + principal" />
+          </div>
+        </div>
+
+        <p className="text-xs font-semibold uppercase tracking-wide text-brand-500 -mb-2">As of today</p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <StatCard
             label="Total Received"
@@ -171,11 +201,26 @@ export default function InvestorsPage() {
             <thead>
               <tr>
                 <th>Investor / Bank</th>
-                <th className="!text-right">Received</th>
-                <th className="!text-right">Principal Repaid</th>
-                <th className="!text-right">Principal Left</th>
-                <th className="!text-right">Interest Paid</th>
-                <th className="!text-right">Interest</th>
+                <th className="!text-right">
+                  Received
+                  <span className="block text-[10px] font-normal normal-case">in period</span>
+                </th>
+                <th className="!text-right">
+                  Principal Repaid
+                  <span className="block text-[10px] font-normal normal-case">in period</span>
+                </th>
+                <th className="!text-right">
+                  Principal Left
+                  <span className="block text-[10px] font-normal normal-case">today</span>
+                </th>
+                <th className="!text-right">
+                  Interest Paid
+                  <span className="block text-[10px] font-normal normal-case">in period</span>
+                </th>
+                <th className="!text-right">
+                  Interest
+                  <span className="block text-[10px] font-normal normal-case">due today</span>
+                </th>
                 <th></th>
               </tr>
             </thead>
@@ -197,6 +242,7 @@ export default function InvestorsPage() {
               {list.map((inv) => {
                 const s = inv.summary;
                 const bank = inv.kind === 'BANK';
+                const per = periodOf.get(inv.id);
                 return (
                   <tr key={inv.id} className={inv.completed ? 'opacity-75' : undefined}>
                     <td>
@@ -210,12 +256,12 @@ export default function InvestorsPage() {
                         {inv.phone ? ` · ${inv.phone}` : ''}
                       </p>
                     </td>
-                    <td className="text-right whitespace-nowrap">{formatCurrency(s.principalReceived)}</td>
-                    <td className="text-right whitespace-nowrap">{formatCurrency(s.principalRepaid)}</td>
+                    <td className="text-right whitespace-nowrap">{per ? formatCurrency(per.received) : '-'}</td>
+                    <td className="text-right whitespace-nowrap">{per ? formatCurrency(per.principalRepaid) : '-'}</td>
                     <td className={`text-right whitespace-nowrap font-bold ${s.principalLeft > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
                       {formatCurrency(s.principalLeft)}
                     </td>
-                    <td className="text-right whitespace-nowrap">{formatCurrency(s.interestPaid)}</td>
+                    <td className="text-right whitespace-nowrap">{per ? formatCurrency(per.interestPaid) : '-'}</td>
                     <td className="text-right whitespace-nowrap">
                       {bank ? (
                         <>
