@@ -6,6 +6,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         // Inter for everything (headings use heavier weights, not a separate font).
+        tamil: ['var(--font-tamil)', 'var(--font-inter)', 'sans-serif'],
         display: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
       },

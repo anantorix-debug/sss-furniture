@@ -91,16 +91,26 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="min-h-screen flex flex-col items-center justify-center gap-5 p-4">
+      {/* Phones: blessing above the card (the maroon panel is hidden there) */}
+      <Image src="/brand/vel-om.png" alt="Vel" width={793} height={1261} priority className="md:hidden h-16 w-auto animate-fade-in" />
+      <p lang="ta" className="md:hidden -mt-2 font-tamil text-[18px] font-bold text-brand-700">நல்லதே நடக்கும்</p>
       <div className="w-full max-w-5xl rounded-[28px] overflow-hidden flex border border-white/70 bg-white/50 backdrop-blur-2xl shadow-[0_30px_80px_-30px_rgba(60,20,30,0.45)] animate-modal-pop">
         <div className="relative hidden md:flex w-[46%] flex-col justify-between overflow-hidden p-10 bg-gradient-to-b from-[#5c0117] via-[#4a0113] to-[#2a000b]">
           <div className="pointer-events-none absolute -top-24 -left-16 h-72 w-72 rounded-full bg-[#ff453a]/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-20 -right-20 h-64 w-64 rounded-full bg-brand-400/20 blur-3xl" />
 
-          <Logo onDark className="relative mx-auto max-w-[300px]" />
+          <div className="relative flex flex-col items-center gap-5">
+            <Image src="/brand/vel-om-white.png" alt="Vel" width={793} height={1261} priority className="h-20 w-auto drop-shadow-[0_4px_14px_rgba(0,0,0,0.35)] animate-fade-in" />
+            <Logo onDark className="mx-auto max-w-[280px]" />
+          </div>
 
           <div className="relative flex flex-col items-center gap-6 py-8 text-center">
-            <h1 className="text-white text-[56px] font-extrabold tracking-tight leading-none">sSs</h1>
+            <div className="flex flex-col items-center gap-3">
+              <p lang="ta" className="font-tamil text-[22px] font-bold leading-none tracking-wide text-brand-400">நல்லதே நடக்கும்</p>
+              <h1 className="sr-only">SSS</h1>
+              <Image src="/brand/sss-mark-white.png" alt="SSS" width={212} height={141} className="h-20 w-auto drop-shadow-[0_4px_14px_rgba(0,0,0,0.35)]" />
+            </div>
             <Motto />
             <p className="max-w-[320px] text-white/65 text-[13px] leading-relaxed">
               From customer order to production, delivery and final payment - every spreadsheet, replaced in one place.
