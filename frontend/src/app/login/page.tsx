@@ -101,7 +101,7 @@ export default function LoginPage() {
           <div className="pointer-events-none absolute -bottom-20 -right-20 h-64 w-64 rounded-full bg-brand-400/20 blur-3xl" />
 
           <div className="relative flex flex-col items-center gap-5">
-            <Image src="/brand/vel-om-white.png" alt="Vel" width={793} height={1261} priority className="h-20 w-auto drop-shadow-[0_4px_14px_rgba(0,0,0,0.35)] animate-fade-in" />
+            <Image src="/brand/vel-om-white.png" alt="Vel" width={793} height={1261} priority className="h-14 w-auto drop-shadow-[0_4px_14px_rgba(0,0,0,0.35)] animate-fade-in" />
             <Logo onDark className="mx-auto max-w-[280px]" />
           </div>
 
