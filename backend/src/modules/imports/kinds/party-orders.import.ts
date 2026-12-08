@@ -82,7 +82,7 @@ export class PartyOrdersImport implements ImportHandler {
   }
 
   async preview(rows: { line: number; cells: Partial<Record<string, string>> }[]): Promise<HandlerPreviewRow[]> {
-    const shops = await this.prisma.shop.findMany({ select: { id: true, name: true } });
+    const shops = await this.prisma.shop.findMany({ where: { isActive: true }, select: { id: true, name: true } }); // deactivated shops can't get new orders
     return rows.map(({ line, cells }) => {
       const warnings: string[] = [];
       const shopName = text(cells, 'shop');

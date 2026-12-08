@@ -28,6 +28,29 @@ export class ReportsController {
     return this.service.money({ from, to, mode });
   }
 
+  @Get('money-pdf')
+  async moneyPdf(
+    @Res() res: Response,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('mode') mode?: string,
+    @Query('periodLabel') periodLabel?: string,
+  ) {
+    const pdf = await this.service.moneyPdf({ from, to, mode, periodLabel });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="money-in-out-${from || 'all'}-to-${to || 'now'}.pdf"`);
+    res.end(pdf);
+  }
+
+  // key = the row key from /reports/money (C|name, S|shopId, SU|supplierId, W|workerId).
+  @Get('statement-pdf')
+  async statementPdf(@Res() res: Response, @Query('key') key: string) {
+    const { pdf, name } = await this.service.statementPdf(key ?? '');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Statement - ${name.replace(/[^\w .-]/g, '')}.pdf"`);
+    res.end(pdf);
+  }
+
   // The same report as a PDF for the chosen period.
   @Get('overview-pdf')
   async overviewPdf(

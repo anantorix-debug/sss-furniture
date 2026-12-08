@@ -173,9 +173,10 @@ export async function buildOverview(prisma: PrismaService, params: { from?: stri
   // ---- balances as of today (all dates)
   const [openCustomer, openParty, suppliers, carpenters] = await Promise.all([
     prisma.customerOrder.findMany({ where: { deliveryStatus: notCancelled }, select: { customerName: true, orderValue: true, payments: { select: { amount: true } } } }),
-    prisma.partyOrder.findMany({ where: { deliveryStatus: notCancelled }, select: { shopName: true, totalAmount: true, payments: { select: { amount: true } } } }),
+    // Deactivated shops and workers are left out of the pending lists.
+    prisma.partyOrder.findMany({ where: { deliveryStatus: notCancelled, OR: [{ shopId: null }, { shop: { isActive: true } }] }, select: { shopName: true, totalAmount: true, payments: { select: { amount: true } } } }),
     prisma.supplier.findMany({ select: { name: true, purchases: { select: { value: true } }, payments: { select: { amount: true } } } }),
-    prisma.carpenter.findMany({ select: { name: true, workItems: { select: { total: true } }, payments: { select: { amount: true } } } }),
+    prisma.carpenter.findMany({ where: { isActive: true }, select: { name: true, workItems: { select: { total: true } }, payments: { select: { amount: true } } } }),
   ]);
   const owed = new Map<string, { name: string; channel: string; amount: number; orders: number }>();
   for (const o of openCustomer) {

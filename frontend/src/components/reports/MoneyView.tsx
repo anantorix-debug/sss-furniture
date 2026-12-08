@@ -10,6 +10,8 @@ import { InlineLoader } from '@/components/PageLoader';
 import { WhatsAppModal } from '@/components/WhatsAppModal';
 import { useWhatsApp } from '@/hooks/useWhatsApp';
 import { PAYMENT_MODES } from '@/components/PaymentModeOptions';
+import { downloadPdf } from '@/lib/sharePdf';
+import { toast } from '@/lib/toast';
 
 // Reports → "Money In & Out": what came in and went out (by bank account / cash),
 // and everyone we still have to collect from or pay. The four cards on top switch the view.
@@ -146,7 +148,29 @@ export function MoneyView({ range, periodLabel }: { range: { from: string; to: s
       view === 'COLLECT'
         ? `Dear ${r.name},\n\nGreetings from *SSS Furniture*.\nThis is a gentle reminder that a balance of *${amount}* is pending${r.orders > 1 ? ` on ${r.orders} orders` : ''}.\n\nKindly arrange the payment at the earliest. Please ignore if already paid.\n\nThank you.`
         : `Dear ${r.name},\n\nGreetings from *SSS Furniture*.\nAs per our records, a balance of *${amount}* is payable to you.\n\nWe will arrange the payment. Please share your account statement if anything differs.\n\nThank you.`;
-    openWhatsApp({ recipientName: r.name, recipientPhone: r.phone ?? undefined, defaultMessage: message });
+    // The balance statement PDF is attached automatically.
+    openWhatsApp({
+      recipientName: r.name,
+      recipientPhone: r.phone ?? undefined,
+      defaultMessage: message,
+      pdfUrl: `/reports/statement-pdf?key=${encodeURIComponent(r.key)}`,
+      pdfFilename: `Statement - ${r.name}.pdf`,
+      autoAttachPdf: true,
+    });
+  }
+
+  const [pdfBusy, setPdfBusy] = useState(false);
+  async function downloadMoneyPdf() {
+    setPdfBusy(true);
+    try {
+      const q = new URLSearchParams({ ...Object.fromEntries(qs), periodLabel });
+      await downloadPdf(`/reports/money-pdf?${q}`, `Money_In_Out${range.from ? `_${range.from}` : ''}${range.to ? `_to_${range.to}` : ''}${mode ? `_${mode.replace(/\s+/g, '_')}` : ''}.pdf`);
+      toast.success('PDF downloaded');
+    } catch {
+      toast.error('Failed to download the PDF');
+    } finally {
+      setPdfBusy(false);
+    }
   }
 
   if (!data) return <InlineLoader />;
@@ -210,11 +234,16 @@ export function MoneyView({ range, periodLabel }: { range: { from: string; to: s
               <strong className={t.net < 0 ? 'text-rose-700' : 'text-emerald-700'}>{formatCurrency(t.net)}</strong> (in − out)
             </p>
           </div>
-          {mode && (
-            <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setMode('')}>
-              Show all accounts
+          <div className="flex items-center gap-3">
+            {mode && (
+              <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setMode('')}>
+                Show all accounts
+              </button>
+            )}
+            <button type="button" className="btn-primary text-sm" onClick={downloadMoneyPdf} disabled={pdfBusy}>
+              {pdfBusy ? 'Preparing...' : '⬇ Download PDF'}
             </button>
-          )}
+          </div>
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
           <button
@@ -420,6 +449,9 @@ export function MoneyView({ range, periodLabel }: { range: { from: string; to: s
           onClose={closeWhatsApp}
           recipientInfo={{ name: whatsappOptions.recipientName, phone: whatsappOptions.recipientPhone }}
           defaultMessage={whatsappOptions.defaultMessage}
+          pdfUrl={whatsappOptions.pdfUrl}
+          pdfFilename={whatsappOptions.pdfFilename}
+          autoAttachPdf={whatsappOptions.autoAttachPdf}
         />
       )}
     </div>

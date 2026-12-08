@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 //   Out = supplier payments + worker payments (not deductions) + active expenses
 //   Still to collect / Still to pay = balances as of today, all dates.
 // Investor and bank finance money is not part of it (it lives on the Investors page).
+// Deactivated workers and shops are left out of the pending lists.
 
 type Range = { gte?: Date; lte?: Date } | undefined;
 const toRange = (from?: string, to?: string): Range =>
@@ -164,10 +165,10 @@ export async function buildMoney(prisma: PrismaService, params: { from?: string;
     }),
     prisma.partyOrder.findMany({
       where: { deliveryStatus: notCancelled },
-      select: { shopName: true, shopId: true, phone: true, shop: { select: { whatsapp: true } }, totalAmount: true, payments: { select: { amount: true, date: true } } },
+      select: { shopName: true, shopId: true, phone: true, shop: { select: { whatsapp: true, isActive: true } }, totalAmount: true, payments: { select: { amount: true, date: true } } },
     }),
     prisma.supplier.findMany({ select: { id: true, name: true, phone: true, purchases: { select: { value: true } }, payments: { select: { amount: true, date: true } } } }),
-    prisma.carpenter.findMany({ select: { id: true, name: true, phone: true, workItems: { select: { total: true } }, payments: { select: { amount: true, date: true } } } }),
+    prisma.carpenter.findMany({ where: { isActive: true }, select: { id: true, name: true, phone: true, workItems: { select: { total: true } }, payments: { select: { amount: true, date: true } } } }),
   ]);
 
   const latest = (dates: Date[], cur: Date | null) => dates.reduce<Date | null>((m, d) => (!m || d > m ? d : m), cur);
@@ -193,6 +194,7 @@ export async function buildMoney(prisma: PrismaService, params: { from?: string;
     owed.set(k, cur);
   }
   for (const o of openParty) {
+    if (o.shop && !o.shop.isActive) continue; // deactivated shops are not listed
     const due = num(o.totalAmount) - o.payments.reduce((s, p) => s + num(p.amount), 0);
     if (due <= 0.5) continue;
     const k = o.shopId ? `S|${o.shopId}` : `S|${norm(o.shopName)}`;

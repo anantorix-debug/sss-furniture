@@ -526,6 +526,7 @@ export class PartyOrdersService {
   async create(dto: CreatePartyOrderDto, userId: string) {
     const shop = await this.prisma.shop.findUnique({ where: { id: dto.shopId } });
     if (!shop) throw new NotFoundException('Shop not found');
+    if (!shop.isActive) throw new BadRequestException(`${shop.name} is deactivated. Activate the shop first (Party Orders > Manage Shops).`);
 
     const jobNumber = await generateJobNumber(this.prisma);
     const resolvedItems = await this.resolveItemModelNos(dto.items);
@@ -755,6 +756,10 @@ export class PartyOrdersService {
 
   async addPayment(orderId: string, dto: CreatePaymentDto, userId: string) {
     const existing = await this.findOne(orderId);
+    if (existing.shopId) {
+      const shop = await this.prisma.shop.findUnique({ where: { id: existing.shopId }, select: { name: true, isActive: true } });
+      if (shop && !shop.isActive) throw new BadRequestException(`${shop.name} is deactivated. Activate the shop first (Party Orders > Manage Shops).`);
+    }
     const type = dto.type ?? suggestPaymentType(Number(existing.totalAmount), existing.payments, dto.amount);
     await this.prisma.partyOrderPayment.create({
       data: {
@@ -785,6 +790,7 @@ export class PartyOrdersService {
   ) {
     const shop = await this.prisma.shop.findUnique({ where: { id: shopId } });
     if (!shop) throw new NotFoundException('Shop not found');
+    if (!shop.isActive) throw new BadRequestException(`${shop.name} is deactivated. Activate the shop first (Party Orders > Manage Shops).`);
 
     // Automatic: current orders only (oldest first) - the Old Balance is
     // kept separate and is paid only when chosen ("Pay for" an Old Balance

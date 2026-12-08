@@ -7,29 +7,60 @@
   --foreground: #1f2933;
 }
 
+/* iOS-style glass theme: a soft colour wash behind everything, frosted panels on top. */
 body {
-  background: var(--background);
   color: var(--foreground);
+  background-color: #f3f2f5;
+  background-image:
+    radial-gradient(70rem 40rem at 10% -10%, rgba(128, 1, 31, 0.07), transparent 60%),
+    radial-gradient(60rem 40rem at 110% 0%, rgba(99, 102, 241, 0.07), transparent 60%),
+    radial-gradient(60rem 40rem at 100% 110%, rgba(196, 154, 90, 0.10), transparent 60%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  /* Limelight for headings; it has one weight, so no faux bold. */
+  h1, h2, h3 {
+    font-family: var(--font-display), Georgia, serif;
+    font-synthesis: none;
+    letter-spacing: 0.01em;
+  }
+  /* Tiny all-caps section labels stay in the body font - a display font is unreadable that small. */
+  h1.uppercase, h2.uppercase, h3.uppercase {
+    font-family: inherit;
+    letter-spacing: 0.06em;
+  }
 }
 
 @layer components {
+  .glass {
+    @apply bg-white/60 backdrop-blur-2xl backdrop-saturate-150 border border-white/70;
+  }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-control px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-control px-4 py-2 text-sm font-medium transition-all duration-150 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100;
   }
   .btn-primary {
-    @apply btn bg-accent text-white hover:bg-accent-600 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.06)];
+    @apply btn text-white bg-gradient-to-b from-brand-600 to-brand-800 hover:brightness-110 shadow-[0_1px_0_rgba(255,255,255,0.2)_inset,0_6px_16px_-6px_rgba(101,1,25,0.65)];
   }
   .btn-secondary {
-    @apply btn bg-white text-ink border border-brand-200 hover:bg-brand-50;
+    @apply btn bg-white/70 backdrop-blur-xl text-ink border border-white/80 hover:bg-white/90 shadow-[0_1px_2px_rgba(60,20,30,0.06)];
   }
   .btn-danger {
-    @apply btn bg-red-600 text-white hover:bg-red-700;
+    @apply btn text-white bg-gradient-to-b from-red-500 to-red-700 hover:brightness-105 shadow-[0_6px_16px_-6px_rgba(185,28,28,0.6)];
   }
+  /* Blur sits on a layer behind the card (not the card itself) so pop-ups/modals
+     opened inside a card still cover the whole screen. */
   .card {
-    @apply bg-white rounded-card border border-brand-200 shadow-card;
+    @apply relative isolate rounded-card border border-white/70 shadow-card;
+  }
+  .card::before {
+    content: '';
+    @apply absolute inset-0 -z-10 rounded-[inherit] bg-white/60 backdrop-blur-2xl backdrop-saturate-150 pointer-events-none;
   }
   .input {
-    @apply w-full rounded-control border border-brand-200 px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent-500/40 focus:border-accent-500;
+    @apply w-full rounded-control border border-black/[0.08] bg-white/75 px-3 py-2 text-sm text-ink placeholder:text-ink-muted/70 transition-shadow focus:outline-none focus:bg-white focus:ring-4 focus:ring-brand-600/15 focus:border-brand-600/50;
   }
   /* iPad / iPhone Safari draws date and select boxes its own way (grey,
      centred, collapsed when empty). Make them match the other inputs there;
@@ -66,13 +97,16 @@ body {
     @apply w-full text-sm text-left border-collapse;
   }
   .table-shell th {
-    @apply px-3.5 h-10 bg-[#f4f2ec] text-ink-muted font-medium text-[9.5px] uppercase tracking-[0.6px] border-b border-brand-100 whitespace-nowrap text-left;
+    @apply px-3.5 h-10 bg-white/40 text-ink-muted font-semibold text-[9.5px] uppercase tracking-[0.6px] border-b border-black/[0.06] whitespace-nowrap text-left;
   }
   .table-shell td {
-    @apply px-3.5 py-2.5 border-b border-brand-100 text-[12.5px] text-ink whitespace-nowrap;
+    @apply px-3.5 py-2.5 border-b border-black/[0.05] text-[12.5px] text-ink whitespace-nowrap;
+  }
+  .table-shell tbody tr {
+    @apply transition-colors;
   }
   .table-shell tbody tr:hover {
-    @apply bg-brand-50/50;
+    @apply bg-white/60;
   }
 }
 
@@ -186,4 +220,34 @@ body {
 .animate-money-glow { animation: money-glow 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .animate-money-rise, .animate-money-bar, .animate-money-glow { animation: none; }
+}
+
+/* ---- App-wide motion (iOS-style spring easing) ----
+   'backwards' fill: once an animation ends it leaves no transform behind, so
+   full-screen pop-ups inside pages/cards are not trapped in a smaller box. */
+@keyframes page-in { from { opacity: 0; transform: translateY(10px) scale(0.995); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-pop { 0% { opacity: 0; transform: translateY(14px) scale(0.94); } 100% { opacity: 1; transform: none; } }
+@keyframes nav-pill { 0% { transform: scale(0.92); opacity: 0.6; } 60% { transform: scale(1.03); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes card-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+.animate-page-in { animation: page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.animate-fade-in { animation: fade-in 0.2s ease-out both; }
+.animate-modal-pop { animation: modal-pop 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+.animate-nav-pill { animation: nav-pill 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+
+/* Cards on a page rise in one after another, then lift gently on hover. */
+main .card { animation: card-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease; }
+main .card:nth-child(2) { animation-delay: 40ms; }
+main .card:nth-child(3) { animation-delay: 80ms; }
+main .card:nth-child(4) { animation-delay: 120ms; }
+main .card:nth-child(5) { animation-delay: 160ms; }
+main .card:nth-child(n + 6) { animation-delay: 200ms; }
+main a.card:hover, main button.card:hover, main .card.cursor-pointer:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 1px 0 0 rgba(255,255,255,0.7) inset, 0 18px 40px -12px rgba(60,20,30,0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-in, .animate-fade-in, .animate-modal-pop, .animate-nav-pill, main .card { animation: none !important; transition: none !important; }
 }

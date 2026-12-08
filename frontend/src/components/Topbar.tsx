@@ -93,17 +93,17 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
   }
 
   return (
-    <header className="h-16 bg-white border-b border-brand-200 flex items-center gap-2 sm:gap-4 px-3 sm:px-6 shrink-0">
+    <header className="h-16 bg-white/55 backdrop-blur-2xl backdrop-saturate-150 border-b border-white/60 shadow-[0_1px_0_rgba(0,0,0,0.04)] flex items-center gap-2 sm:gap-4 px-3 sm:px-6 shrink-0">
       <button
         onClick={onMenuClick}
-        className="md:hidden h-9 w-9 shrink-0 rounded-[7px] border border-brand-200 bg-brand-50 flex items-center justify-center text-ink text-base"
+        className="md:hidden h-9 w-9 shrink-0 rounded-xl border border-white/70 bg-white/60 flex items-center justify-center text-ink text-base"
         aria-label="Open menu"
       >
         ☰
       </button>
 
       <div className="hidden lg:block shrink-0 min-w-0">
-        <p className="font-bold text-ink text-[15px] sm:text-[17px] leading-tight truncate">{entry.title}</p>
+        <p className="font-display text-ink text-[16px] sm:text-[19px] leading-tight truncate">{entry.title}</p>
         {entry.crumb && <p className="text-ink-muted text-[11px]">{entry.crumb}</p>}
       </div>
 
@@ -113,7 +113,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
       {isManagement && sensex && (() => { const pnlZero = Number(sensex.monthProfit) === 0; return (
         <Link
           href="/reports"
-          className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all text-xs group shrink-0 shadow-2xs"
+          className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/60 hover:bg-white/90 border border-white/70 transition-all text-xs group shrink-0 shadow-2xs"
           title={`Live P&L this month. Revenue: ${formatCurrency(sensex.monthRevenue)} | Costs: ${formatCurrency(sensex.monthCosts)}. Click to open Reports.`}
         >
           <span className="relative flex h-2 w-2">
@@ -158,7 +158,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
           <div className="relative">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted text-xs">⌕</span>
             <input
-              className="input h-8 pl-7 pr-2 text-xs w-full bg-brand-50/50 border-brand-200 focus:bg-white"
+              className="input h-8 pl-7 pr-2 text-xs w-full bg-white/60 border-white/70 rounded-full focus:bg-white"
               placeholder="Model No..."
               value={modelSearch}
               onChange={(e) => setModelSearch(e.target.value)}
@@ -170,7 +170,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
           <div className="relative">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted text-xs">🧾</span>
             <input
-              className="input h-8 pl-7 pr-2 text-xs w-full bg-brand-50/50 border-brand-200 focus:bg-white"
+              className="input h-8 pl-7 pr-2 text-xs w-full bg-white/60 border-white/70 rounded-full focus:bg-white"
               placeholder="Voucher / Ref No..."
               value={voucherSearch}
               onChange={(e) => setVoucherSearch(e.target.value)}
@@ -181,7 +181,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
 
       <NotificationBell />
 
-      <Link href="/profile" className="flex items-center gap-2.5 h-[38px] rounded-[7px] border border-brand-200 bg-brand-50 pl-1.5 pr-2.5 hover:bg-brand-100">
+      <Link href="/profile" className="flex items-center gap-2.5 h-[38px] rounded-full border border-white/70 bg-white/60 pl-1.5 pr-2.5 hover:bg-white/90 transition-colors">
         <div className="h-[26px] w-[26px] rounded-full bg-brand-700 flex items-center justify-center text-white text-[10px] font-medium shrink-0">
           {initials}
         </div>

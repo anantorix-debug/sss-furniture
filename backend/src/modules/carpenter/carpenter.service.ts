@@ -495,6 +495,13 @@ export class CarpenterService {
   // rows for one assignment action (see assignSourceProduction's quantity>1
   // split) can create them all first and notify once at the end instead of
   // once per row.
+  /** Deactivated workers keep their history but can't get new work or payments. */
+  private async assertWorkerActive(carpenterId: string | null | undefined) {
+    if (!carpenterId) return;
+    const c = await this.prisma.carpenter.findUnique({ where: { id: carpenterId }, select: { name: true, isActive: true } });
+    if (c && !c.isActive) throw new BadRequestException(`${c.name} is deactivated. Activate them first (Production > workers) to add work or payments.`);
+  }
+
   private async createWorkItemRow(
     dto: CreateWorkItemDto,
     userId: string,
@@ -507,6 +514,7 @@ export class CarpenterService {
       assignedById?: string;
     },
   ) {
+    await this.assertWorkerActive(dto.carpenterId);
     // Matches the reference workflow: "Carpenter Can Add & Update Own Cot
     // Work" but "Carpenter Cannot Edit Labour Price - Co-Admin Enters
     // Labour Price at Week End". A Carpenter/Polisher creating their own
@@ -723,6 +731,7 @@ export class CarpenterService {
     }
     const carpenter = await this.prisma.carpenter.findUnique({ where: { id: dto.carpenterId } });
     if (!carpenter) throw new NotFoundException('Carpenter not found');
+    await this.assertWorkerActive(carpenter.id);
 
     const price = dto.price ?? 0;
     const extra = dto.extra ?? 0;
@@ -1260,6 +1269,7 @@ export class CarpenterService {
     for (const entry of entries) {
       const carpenter = byId.get(entry.carpenterId);
       if (!carpenter) throw new NotFoundException(`Worker not found for one of the entries (id: ${entry.carpenterId})`);
+      if (!carpenter.isActive) throw new BadRequestException(`${carpenter.name} is deactivated. Activate them first to add work.`);
       const expectedType = WORKER_TYPE_FOR_STAGE[entry.stage as Stage];
       if (carpenter.workerType !== expectedType) {
         throw new BadRequestException(
@@ -2139,6 +2149,7 @@ export class CarpenterService {
 
   async addPayment(carpenterId: string, dto: CreateCarpenterPaymentDto, userId: string) {
     await this.findOneCarpenter(carpenterId);
+    await this.assertWorkerActive(carpenterId);
     await this.assertPaymentNotDuplicate(carpenterId, { date: new Date(dto.date), amount: dto.amount, paymentType: dto.paymentType ?? 'SALARY', reference: dto.reference });
     const payment = await this.prisma.carpenterPayment.create({
       data: {

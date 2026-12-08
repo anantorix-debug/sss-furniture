@@ -48,9 +48,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (!user) return null;
 
   return (
-    <div className="flex min-h-screen bg-brand-50">
+    <div className="flex min-h-screen">
       {sidebarOpen && (
-        <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+        <div className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm md:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
       )}
 
       <div
@@ -65,7 +65,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="sticky top-0 z-20">
           <Topbar onMenuClick={() => setSidebarOpen((v) => !v)} />
         </div>
-        <main className="flex-1 min-w-0 p-4 md:p-[22px]">{children}</main>
+        <main key={pathname} className="flex-1 min-w-0 p-4 md:p-[22px] animate-page-in">{children}</main>
       </div>
     </div>
   );

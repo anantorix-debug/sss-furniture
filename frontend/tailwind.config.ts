@@ -5,7 +5,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['var(--font-roboto)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        // iOS feel: Apple devices get San Francisco, Windows gets Segoe UI Variable, then Roboto.
+        display: ['var(--font-display)', 'Georgia', 'serif'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Segoe UI Variable Text"', '"Segoe UI"', 'var(--font-roboto)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
       colors: {
         // Sourced from the Woodworks Saas Figma file (Screen — Login, node 1:1345)
@@ -34,11 +36,11 @@ const config: Config = {
         },
       },
       borderRadius: {
-        card: '14px',
-        control: '6px',
+        card: '20px',
+        control: '10px',
       },
       boxShadow: {
-        card: '0px 8px 24px 0px rgba(0,0,0,0.12)',
+        card: '0 1px 0 0 rgba(255,255,255,0.7) inset, 0 1px 2px rgba(60,20,30,0.04), 0 12px 32px -10px rgba(60,20,30,0.16)',
       },
     },
   },

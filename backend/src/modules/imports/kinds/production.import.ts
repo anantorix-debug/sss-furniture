@@ -136,7 +136,7 @@ export class ProductionWorkImport implements ImportHandler {
   }
 
   async preview(rows: { line: number; cells: Partial<Record<string, string>> }[]) {
-    const workers = await this.prisma.carpenter.findMany({ select: { id: true, name: true } });
+    const workers = await this.prisma.carpenter.findMany({ where: { isActive: true }, select: { id: true, name: true } }); // deactivated workers can't get new work
     const base = workRows(rows);
     return rows.map(({ cells }, i) => {
       const out = base[i];

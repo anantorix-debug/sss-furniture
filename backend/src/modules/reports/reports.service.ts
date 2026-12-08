@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { buildOverview } from './reports-overview';
 import { renderOverviewPdfHtml } from './reports-overview-pdf';
 import { buildMoney } from './reports-money';
+import { buildStatementHtml, renderMoneyPdfHtml } from './reports-money-pdf';
 import { PdfService } from '../pdf/pdf.service';
 
 function dateRange(from?: string, to?: string) {
@@ -24,6 +25,19 @@ export class ReportsService {
   /** Reports → Money In & Out tab. */
   money(params: { from?: string; to?: string; mode?: string }) {
     return buildMoney(this.prisma, params);
+  }
+
+  /** The Money In & Out tab as a PDF, for the same period and account. */
+  async moneyPdf(params: { from?: string; to?: string; mode?: string; periodLabel?: string }): Promise<Buffer> {
+    const data = await buildMoney(this.prisma, params);
+    const periodText = params.periodLabel || (params.from || params.to ? `${params.from || '...'} to ${params.to || 'today'}` : 'All time');
+    return this.pdf.renderHtmlToPdf(renderMoneyPdfHtml(data, periodText), { pageNumbers: true });
+  }
+
+  /** One customer / shop / supplier / worker balance statement (sent with the WhatsApp reminder). */
+  async statementPdf(key: string): Promise<{ pdf: Buffer; name: string }> {
+    const { html, name } = await buildStatementHtml(this.prisma, key);
+    return { pdf: await this.pdf.renderHtmlToPdf(html, { pageNumbers: true }), name };
   }
 
   async overviewPdf(params: { from?: string; to?: string; periodLabel?: string }): Promise<Buffer> {

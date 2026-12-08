@@ -173,7 +173,7 @@ function PurchaseDetailContent() {
     <div className="space-y-6">
       <div>
         <button className="text-sm text-brand-500 hover:underline mb-2" onClick={() => router.push('/purchase-orders')}>
-          &larr; All purchases
+          &larr; Purchase Orders
         </button>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

@@ -98,7 +98,7 @@ export class PaymentsImport implements ImportHandler {
       this.prisma.customerOrder.findMany({ where: { orderId: { in: refs('CUSTOMER_ORDER') } }, select: { id: true, orderId: true } }),
       this.prisma.partyOrder.findMany({ where: { jobNumber: { in: refs('PARTY_ORDER') } }, select: { id: true, jobNumber: true } }),
       this.prisma.supplier.findMany({ select: { id: true, name: true } }),
-      this.prisma.carpenter.findMany({ select: { id: true, name: true } }),
+      this.prisma.carpenter.findMany({ where: { isActive: true }, select: { id: true, name: true } }), // deactivated workers can't get new payments
     ]);
     return (source: string, reference: string): string | null => {
       const ref = normName(reference);
