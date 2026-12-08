@@ -103,7 +103,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
       </button>
 
       <div className="hidden lg:block shrink-0 min-w-0">
-        <p className="font-display text-ink text-[16px] sm:text-[19px] leading-tight truncate">{entry.title}</p>
+        <p className="font-semibold tracking-tight text-ink text-[15px] sm:text-[17px] leading-tight truncate">{entry.title}</p>
         {entry.crumb && <p className="text-ink-muted text-[11px]">{entry.crumb}</p>}
       </div>
 

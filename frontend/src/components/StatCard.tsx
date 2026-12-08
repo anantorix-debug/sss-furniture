@@ -36,7 +36,7 @@ const RULES: [RegExp, keyof typeof ICONS][] = [
   [/paid|repaid|interest/, 'banknote'],
   [/purchase/, 'cart'],
   [/expense|cost/, 'receipt'],
-  [/value|amount|total work|line total|price/, 'trending'],
+  [/value|amount|total work|line total|price|^total$/, 'trending'],
   [/\bby$|created|employee|^name$|customer$/, 'user'],
   [/worker|users|supplier/, 'users'],
   [/company/, 'building'],

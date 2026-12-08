@@ -16,20 +16,20 @@ body {
     radial-gradient(60rem 40rem at 110% 0%, rgba(99, 102, 241, 0.07), transparent 60%),
     radial-gradient(60rem 40rem at 100% 110%, rgba(196, 154, 90, 0.10), transparent 60%);
   background-attachment: fixed;
+  font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 @layer base {
-  /* Limelight for headings; it has one weight, so no faux bold. */
+  /* Headings: Inter, tight and confident. */
   h1, h2, h3 {
-    font-family: var(--font-display), Georgia, serif;
-    font-synthesis: none;
-    letter-spacing: 0.01em;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: -0.015em;
   }
-  /* Tiny all-caps section labels stay in the body font - a display font is unreadable that small. */
+  h1, h2 { font-weight: 700; }
+  /* Tiny all-caps section labels get wider letter spacing. */
   h1.uppercase, h2.uppercase, h3.uppercase {
-    font-family: inherit;
     letter-spacing: 0.06em;
   }
 }

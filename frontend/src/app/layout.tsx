@@ -1,21 +1,15 @@
 import type { Metadata } from 'next';
-import { Limelight, Roboto } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import { UpdateAvailableBanner } from '@/components/UpdateAvailableBanner';
 import { Toaster } from '@/components/Toaster';
 
-const roboto = Roboto({
+// Inter everywhere: clean, corporate, very readable for numbers and tables.
+const inter = Inter({
   subsets: ['latin'],
-  weight: ['400', '500', '700'],
-  variable: '--font-roboto',
-});
-
-// Display font for headings and page titles (body text stays in the system font for easy reading).
-const limelight = Limelight({
-  subsets: ['latin'],
-  weight: '400',
-  variable: '--font-display',
+  variable: '--font-inter',
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
@@ -25,7 +19,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${roboto.variable} ${limelight.variable}`}>
+    <html lang="en" className={inter.variable}>
       <body className="min-h-screen antialiased font-sans">
         <AuthProvider>{children}</AuthProvider>
         <UpdateAvailableBanner />

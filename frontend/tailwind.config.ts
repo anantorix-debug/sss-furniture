@@ -5,9 +5,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        // iOS feel: Apple devices get San Francisco, Windows gets Segoe UI Variable, then Roboto.
-        display: ['var(--font-display)', 'Georgia', 'serif'],
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Segoe UI Variable Text"', '"Segoe UI"', 'var(--font-roboto)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        // Inter for everything (headings use heavier weights, not a separate font).
+        display: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
       },
       colors: {
         // Sourced from the Woodworks Saas Figma file (Screen — Login, node 1:1345)

@@ -21,6 +21,35 @@ function Logo({ className = '' }: { className?: string }) {
   );
 }
 
+// Motivational lines for the login panel - rotate every few seconds.
+const MOTTOS = [
+  'Empires aren’t built in a day - they’re built every day.',
+  'Every rupee tracked is a rupee working for you.',
+  'Think like an owner. Build like a legend.',
+  'Small orders, done right, build big fortunes.',
+  'Discipline today. Freedom tomorrow.',
+];
+
+function Motto() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((n) => (n + 1) % MOTTOS.length), 6000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <div className="flex items-center gap-3">
+        <span className="h-px w-8 bg-gradient-to-r from-transparent to-brand-400/80" />
+        <span className="text-[10px] font-semibold uppercase tracking-[3px] text-brand-400">Mindset</span>
+        <span className="h-px w-8 bg-gradient-to-l from-transparent to-brand-400/80" />
+      </div>
+      <p key={i} className="min-h-[56px] text-[19px] font-semibold tracking-tight leading-snug text-white animate-fade-in">
+        &ldquo;{MOTTOS[i]}&rdquo;
+      </p>
+    </div>
+  );
+}
+
 const REMEMBER_EMAIL_KEY = 'sss.rememberedEmail';
 
 export default function LoginPage() {
@@ -57,19 +86,20 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl rounded-[28px] overflow-hidden flex border border-white/70 bg-white/50 backdrop-blur-2xl shadow-[0_30px_80px_-30px_rgba(60,20,30,0.45)] animate-modal-pop">
+      <div className="w-full max-w-5xl rounded-[28px] overflow-hidden flex border border-white/70 bg-white/50 backdrop-blur-2xl shadow-[0_30px_80px_-30px_rgba(60,20,30,0.45)] animate-modal-pop">
         <div className="relative hidden md:flex w-[46%] flex-col justify-between overflow-hidden p-10 bg-gradient-to-b from-[#5c0117] via-[#4a0113] to-[#2a000b]">
           <div className="pointer-events-none absolute -top-24 -left-16 h-72 w-72 rounded-full bg-[#ff453a]/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-20 -right-20 h-64 w-64 rounded-full bg-brand-400/20 blur-3xl" />
 
-          <Logo className="relative w-full max-w-[300px]" />
+          <Logo className="relative mx-auto w-full max-w-[300px]" />
 
-          <div className="relative space-y-5 py-8">
-            <h1 className="text-white text-[60px] text-center leading-tight">sSs</h1>
-            <p className="text-white/70 text-sm leading-relaxed">
-              From customer order to production, delivery and final payment - replacing every spreadsheet in one place.
+          <div className="relative flex flex-col items-center gap-6 py-8 text-center">
+            <h1 className="text-white text-[56px] font-extrabold tracking-tight leading-none">sSs</h1>
+            <Motto />
+            <p className="max-w-[320px] text-white/65 text-[13px] leading-relaxed">
+              From customer order to production, delivery and final payment - every spreadsheet, replaced in one place.
             </p>
-            <div className="space-y-3 pt-2">
+            <div className="mx-auto w-fit space-y-3 pt-1 text-left">
               {FEATURES.map((f) => (
                 <div key={f.text} className="flex items-center gap-3">
                   <div className="h-8 w-8 rounded-xl bg-white/10 ring-1 ring-white/15 flex items-center justify-center text-brand-400 shrink-0">
@@ -81,7 +111,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <p className="relative text-white/40 text-[11px]">&copy; {new Date().getFullYear()} Sakthi Vinayaga Industries &middot; v1.0</p>
+          <p className="relative text-center text-white/40 text-[11px]">&copy; {new Date().getFullYear()} Sakthi Vinayaga Industries &middot; v1.0</p>
         </div>
 
         <div className="flex-1 flex items-center justify-center p-4 sm:p-8 md:p-12">
