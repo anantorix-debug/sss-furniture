@@ -167,3 +167,23 @@ body {
   stroke-dashoffset: 48;
   animation: success-check-draw 0.3s ease-out 0.25s forwards;
 }
+
+/* Reports → Money In & Out: cards rise in one after another, bars grow, the chosen card glows. */
+@keyframes money-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes money-bar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes money-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(128, 1, 31, 0.18); }
+  50% { box-shadow: 0 0 0 6px rgba(128, 1, 31, 0.06); }
+}
+.animate-money-rise { animation: money-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-money-bar { transform-origin: left; animation: money-bar 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-money-glow { animation: money-glow 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-money-rise, .animate-money-bar, .animate-money-glow { animation: none; }
+}

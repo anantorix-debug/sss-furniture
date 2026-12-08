@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildOverview } from './reports-overview';
 import { renderOverviewPdfHtml } from './reports-overview-pdf';
+import { buildMoney } from './reports-money';
 import { PdfService } from '../pdf/pdf.service';
 
 function dateRange(from?: string, to?: string) {
@@ -18,6 +19,11 @@ export class ReportsService {
 
   overview(params: { from?: string; to?: string }) {
     return buildOverview(this.prisma, params);
+  }
+
+  /** Reports → Money In & Out tab. */
+  money(params: { from?: string; to?: string; mode?: string }) {
+    return buildMoney(this.prisma, params);
   }
 
   async overviewPdf(params: { from?: string; to?: string; periodLabel?: string }): Promise<Buffer> {

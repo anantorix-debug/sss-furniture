@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { fetcher } from '@/lib/swr';
 import { api, ApiError, getAccessToken } from '@/lib/api';
@@ -63,6 +63,7 @@ import type { CustomerOrder, CustomerOrderItem, DeliveryStatus, Product, Carpent
 import { ImportButton } from '@/components/ImportButton';
 import { SizePicker } from '@/components/SizePicker';
 import { ColourPicker } from '@/components/ColourPicker';
+import { AccountStrip } from '@/components/reports/AccountStrip';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 
@@ -101,6 +102,11 @@ function CustomerOrdersContent() {
   const { forcePrompt, closeForcePrompt, runForceable } = useForceable();
   const [editModelNoDateFor, setEditModelNoDateFor] = useState<CustomerOrder | null>(null);
   const [search, setSearch] = useState('');
+  // Reports links here with ?search=<customer name> to show that customer's orders.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('search');
+    if (q) setSearch(q);
+  }, []);
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const { data: result, isLoading, mutate } = useSWR<PaginatedResult<CustomerOrder> & { summary?: CustomerOrderSummary }>(
@@ -463,6 +469,8 @@ function CustomerOrdersContent() {
           <option value="CANCELLED">Cancelled</option>
         </select>
       </div>
+
+      <AccountStrip kind="Customer" />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatCard

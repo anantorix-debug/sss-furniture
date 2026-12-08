@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { Chip, type ChipColor } from '@/components/StatusBadge';
 import type { Payment, PaymentType } from '@/types';
+import { PAYMENT_MODES, PaymentModeOptions } from '@/components/PaymentModeOptions';
 
 const TYPE_LABEL: Record<PaymentType, string> = {
   ADVANCE: 'Advance',
@@ -81,7 +82,7 @@ export function PaymentsPanel({
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<PaymentType | ''>('');
-  const [mode, setMode] = useState('UPI');
+  const [mode, setMode] = useState(PAYMENT_MODES[0]);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -202,11 +203,7 @@ export function PaymentsPanel({
           <div>
             <label className="label">Mode</label>
             <select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option>UPI</option>
-              <option>UPI-HDFC</option>
-              <option>CASH</option>
-              <option>GPAY</option>
-              <option>BANK TRANSFER</option>
+              <PaymentModeOptions current={mode} />
             </select>
           </div>
           <button type="submit" disabled={submitting} className="btn-primary h-[38px]">

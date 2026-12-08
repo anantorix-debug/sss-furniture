@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -11,6 +11,7 @@ import { InlineLoader } from '@/components/PageLoader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { InvestorsReport } from '@/components/investors/InvestorsReport';
+import { MoneyView } from '@/components/reports/MoneyView';
 import { PeriodPicker, periodRange, periodText as periodTextOf, type PeriodKey } from '@/components/PeriodPicker';
 import { downloadPdf } from '@/lib/sharePdf';
 import { toast } from '@/lib/toast';
@@ -205,6 +206,15 @@ function ReportsContent() {
   }
 
   const [pdfBusy, setPdfBusy] = useState(false);
+  // Two tabs: the business overview, and every rupee in and out by account (opens with /reports#money).
+  const [tab, setTab] = useState<'business' | 'money'>('business');
+  useEffect(() => {
+    if (window.location.hash === '#money') setTab('money');
+  }, []);
+  function chooseTab(t: 'business' | 'money') {
+    setTab(t);
+    window.history.replaceState(null, '', t === 'money' ? '#money' : window.location.pathname + window.location.search);
+  }
   async function exportPdf() {
     setPdfBusy(true);
     try {
@@ -224,10 +234,15 @@ function ReportsContent() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-brand-900">Business Reports</h1>
-          <p className="text-sm text-brand-500 mt-1">How the business is doing - sales, money in and out, and who owes what. Showing {periodText}.</p>
+          <h1 className="text-2xl font-bold text-brand-900">{tab === 'money' ? 'Money In & Out' : 'Business Reports'}</h1>
+          <p className="text-sm text-brand-500 mt-1">
+            {tab === 'money'
+              ? 'Every rupee received and paid, by bank account and cash, and who we still have to collect from or pay.'
+              : 'How the business is doing - sales, money in and out, and who owes what.'}{' '}
+            Showing {periodText}.
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${tab === 'money' ? 'hidden' : ''}`}>
           <button className="btn-primary" onClick={exportPdf} disabled={pdfBusy || !data}>
             {pdfBusy ? 'Preparing...' : 'Download PDF'}
           </button>
@@ -237,10 +252,33 @@ function ReportsContent() {
         </div>
       </div>
 
-      {/* Period picker - one row (same as the Investors page) */}
-      <PeriodPicker value={periodKey} onChange={setPeriodKey} custom={custom} onCustomChange={setCustom} busy={isLoading} />
+      {/* Tabs */}
+      <div className="inline-flex rounded-xl border border-brand-100 bg-white p-1 shadow-sm" role="tablist">
+        {(
+          [
+            ['business', '📊 Business'],
+            ['money', '💰 Money In & Out'],
+          ] as const
+        ).map(([t, label]) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => chooseTab(t)}
+            className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition-all duration-200 ${tab === t ? 'bg-brand-700 text-white shadow' : 'text-brand-700 hover:bg-brand-50'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      {!data ? (
+      {/* Period picker - one row (same as the Investors page) */}
+      <PeriodPicker value={periodKey} onChange={setPeriodKey} custom={custom} onCustomChange={setCustom} busy={tab === 'business' && isLoading} />
+
+      {tab === 'money' ? (
+        <MoneyView range={range} periodLabel={periodKey === 'all' ? 'All time' : periodText} />
+      ) : !data ? (
         <InlineLoader />
       ) : (
         <>
@@ -454,7 +492,7 @@ function ReportsContent() {
         </>
       )}
 
-      <InvestorsReport range={range} periodLabel={periodKey === 'all' ? 'All time' : periodText} />
+      {tab === 'business' && <InvestorsReport range={range} periodLabel={periodKey === 'all' ? 'All time' : periodText} />}
     </div>
   );
 }

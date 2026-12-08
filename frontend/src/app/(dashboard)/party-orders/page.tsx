@@ -14,6 +14,7 @@ import type { PartyOrder, Shop, ShopSummary } from '@/types';
 import { Pagination, type PaginatedResult } from '@/components/Pagination';
 import { FilterBar } from '@/components/FilterBar';
 import { ImportButton } from '@/components/ImportButton';
+import { AccountStrip } from '@/components/reports/AccountStrip';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 const emptyFilters: Record<string, string> = {};
@@ -195,6 +196,8 @@ function PartyOrdersContent() {
           </button>
         </div>
       </div>
+
+      <AccountStrip kind="Shop" />
 
       <FilterBar
         fields={[

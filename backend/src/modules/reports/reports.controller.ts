@@ -22,6 +22,12 @@ export class ReportsController {
     return this.service.overview({ from, to });
   }
 
+  // Money In & Out tab: in/out by payment mode, and everyone still to collect from / to pay.
+  @Get('money')
+  money(@Query('from') from?: string, @Query('to') to?: string, @Query('mode') mode?: string) {
+    return this.service.money({ from, to, mode });
+  }
+
   // The same report as a PDF for the chosen period.
   @Get('overview-pdf')
   async overviewPdf(

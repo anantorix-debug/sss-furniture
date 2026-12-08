@@ -445,7 +445,7 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
   const autoEmi = emiFor(loanAmount, bankMonthly, months);
   const shownEmi = Number(emi) > 0 ? Number(emi) : autoEmi;
   const totalPayable = shownEmi * months;
-  const modeValue = mode || modes?.find((m) => m.name.toUpperCase() === 'UPI-HDFC')?.name || modes?.[0]?.name || '';
+  const modeValue = mode || modes?.find((m) => m.name.toUpperCase() === 'SSS HDFC')?.name || modes?.[0]?.name || '';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

@@ -76,7 +76,7 @@ export function InvestorPaymentForm({
   // Default payment mode: UPI-HDFC when it exists, otherwise the first one.
   useEffect(() => {
     if (mode || !modes?.length) return;
-    setMode(modes.find((m) => m.name.toUpperCase() === 'UPI-HDFC')?.name ?? modes[0].name);
+    setMode(modes.find((m) => m.name.toUpperCase() === 'SSS HDFC')?.name ?? modes[0].name);
   }, [modes, mode]);
 
   const suggested = useMemo(() => {

@@ -23,6 +23,7 @@ import { Pagination } from '@/components/Pagination';
 import { FilterBar } from '@/components/FilterBar';
 import { buildLedger, isOldBalance, type LedgerEntry } from '@/lib/ledger';
 import { LedgerFooterSummary, LedgerSummary, OldBalanceTable } from '@/components/LedgerSummary';
+import { PAYMENT_MODES } from '@/components/PaymentModeOptions';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 const emptyFilters: Record<string, string> = {};
@@ -118,7 +119,7 @@ function PaymentSummaryCards({ summary }: { summary: ShopSummary }) {
 // on payments. A payment is against the shop's overall balance - the
 // backend splits it across the shop's orders (and re-splits on edit).
 type ShopPaymentPayload = { date: string; amount: number; mode?: string; note?: string; orderId?: string };
-const PAY_MODES = ['CASH', 'UPI', 'UPI-HDFC', 'GPAY', 'BANK TRANSFER'];
+const PAY_MODES = PAYMENT_MODES;
 const emptyLedgerFilter = { q: '', kind: '', mode: '', from: '', to: '' };
 
 function PaymentLedgerPanel({

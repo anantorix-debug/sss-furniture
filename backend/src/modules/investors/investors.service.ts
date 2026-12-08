@@ -430,13 +430,16 @@ export class InvestorsService {
 
   async getLiveSensex() {
     const now = new Date();
-    const monthRange = { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: now };
+    // Same dates as Reports → "This month": the 1st of the month to the end of today.
+    const ymd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const monthRange = { gte: new Date(`${ymd.slice(0, 8)}01T00:00:00.000Z`), lte: new Date(`${ymd}T23:59:59.999Z`) };
     const [c, p, s, w, e, stats] = await Promise.all([
       this.prisma.customerOrderPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
       this.prisma.partyOrderPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
       this.prisma.supplierPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
       this.prisma.carpenterPayment.findMany({ where: { date: monthRange, paymentType: { not: 'DEDUCTION' } }, select: { amount: true } }),
-      this.prisma.expense.findMany({ where: { date: monthRange, status: 'ACTIVE', scope: 'COMPANY' }, select: { amount: true } }),
+      // All active expenses (company and personal), the same as Reports "Money paid out", so the two tally.
+      this.prisma.expense.findMany({ where: { date: monthRange, status: 'ACTIVE' }, select: { amount: true } }),
       this.getStats(),
     ]);
     const sum = (rows: { amount: Prisma.Decimal }[]) => rows.reduce((t, r) => t + num(r.amount), 0);

@@ -39,7 +39,8 @@ export function ExpenseFormModal({
 }) {
   const { data: categories } = useSWR<ExpenseCategory[]>('/expense-config/categories', fetcher);
   const { data: referenceTypes } = useSWR<ExpenseReferenceType[]>('/expense-config/reference-types', fetcher);
-  const { data: paymentModes } = useSWR<ExpensePaymentMode[]>('/expense-config/payment-modes', fetcher);
+  // All modes, so an old expense keeps showing its own mode even after that mode is switched off.
+  const { data: paymentModes } = useSWR<ExpensePaymentMode[]>('/expense-config/payment-modes?includeInactive=true', fetcher);
   const { data: employees } = useSWR<CarpenterSummary[]>('/carpenters', fetcher);
 
   const [form, setForm] = useState(emptyForm);
@@ -207,7 +208,7 @@ export function ExpenseFormModal({
             <label className="label">Payment Mode</label>
             <select className="input" required value={form.paymentModeId} onChange={(e) => setForm((f) => ({ ...f, paymentModeId: e.target.value }))}>
               <option value="">Select mode</option>
-              {paymentModes?.filter((m) => m.isActive).map((m) => (
+              {paymentModes?.filter((m) => m.isActive || m.id === editing?.paymentModeId).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
