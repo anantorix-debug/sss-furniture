@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildOverview } from './reports-overview';
+import { renderOverviewPdfHtml } from './reports-overview-pdf';
+import { PdfService } from '../pdf/pdf.service';
 
 function dateRange(from?: string, to?: string) {
   if (!from && !to) return undefined;
@@ -9,10 +11,19 @@ function dateRange(from?: string, to?: string) {
 
 @Injectable()
 export class ReportsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private pdf: PdfService,
+  ) {}
 
   overview(params: { from?: string; to?: string }) {
     return buildOverview(this.prisma, params);
+  }
+
+  async overviewPdf(params: { from?: string; to?: string; periodLabel?: string }): Promise<Buffer> {
+    const data = await buildOverview(this.prisma, params);
+    const periodText = params.periodLabel || (params.from || params.to ? `${params.from || '...'} to ${params.to || 'today'}` : 'All time');
+    return this.pdf.renderHtmlToPdf(renderOverviewPdfHtml(data, periodText), { pageNumbers: true });
   }
 
   async salesReport(params: { from?: string; to?: string; channel?: 'CUSTOMER' | 'PARTY' | 'ALL' }) {

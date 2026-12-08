@@ -759,7 +759,7 @@ export interface Purchase {
 
 // --- Unified payments & reports ---------------------------------------------
 
-export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE' | 'INVESTOR' | 'BANK_FINANCE';
+export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE';
 
 export interface UnifiedPayment {
   id: string;
@@ -771,8 +771,6 @@ export interface UnifiedPayment {
   relatedName: string;
   relatedId: string;
   direction: 'IN' | 'OUT';
-  /** Investor and bank entries only. */
-  entryType?: InvestorTransactionType;
 }
 
 export interface UnifiedPaymentsResponse {

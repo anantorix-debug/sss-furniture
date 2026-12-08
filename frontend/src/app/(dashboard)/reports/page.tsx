@@ -11,6 +11,8 @@ import { InlineLoader } from '@/components/PageLoader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { InvestorsReport } from '@/components/investors/InvestorsReport';
+import { downloadPdf } from '@/lib/sharePdf';
+import { toast } from '@/lib/toast';
 import type { DeliveryStatus } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
@@ -231,6 +233,20 @@ function ReportsContent() {
     URL.revokeObjectURL(url);
   }
 
+  const [pdfBusy, setPdfBusy] = useState(false);
+  async function exportPdf() {
+    setPdfBusy(true);
+    try {
+      const label = periodKey === 'all' ? 'All time' : periodText;
+      await downloadPdf(`/reports/overview-pdf?${new URLSearchParams({ ...Object.fromEntries(qs), periodLabel: label })}`, `Business_Report${range.from ? `_${range.from}` : ''}${range.to ? `_to_${range.to}` : ''}.pdf`);
+      toast.success('Report downloaded');
+    } catch {
+      toast.error('Failed to download the report');
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   const periodText =
     periodKey === 'all' ? 'all time' : range.from && range.to ? `${formatDate(range.from)} – ${formatDate(range.to)}` : range.from ? `from ${formatDate(range.from)}` : range.to ? `up to ${formatDate(range.to)}` : 'all time';
 
@@ -241,9 +257,14 @@ function ReportsContent() {
           <h1 className="text-2xl font-bold text-brand-900">Business Reports</h1>
           <p className="text-sm text-brand-500 mt-1">How the business is doing - sales, money in and out, and who owes what. Showing {periodText}.</p>
         </div>
-        <button className="btn-secondary" onClick={exportCsv}>
-          Export Orders (Excel/CSV)
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-primary" onClick={exportPdf} disabled={pdfBusy || !data}>
+            {pdfBusy ? 'Preparing...' : 'Download PDF'}
+          </button>
+          <button className="btn-secondary" onClick={exportCsv}>
+            Export Orders (Excel/CSV)
+          </button>
+        </div>
       </div>
 
       {/* Period picker - one row */}

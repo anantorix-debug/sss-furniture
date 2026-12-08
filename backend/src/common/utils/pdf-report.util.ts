@@ -21,7 +21,7 @@ export const REPORT_PDF_STYLES = `
   .header p { margin: 4px 0 0; font-size: 12px; color: #f5c2c9; }
   .body { padding: 24px 28px; }
   .summary { display: flex; gap: 20px; margin-bottom: 18px; flex-wrap: wrap; }
-  .summary div { flex: 1; min-width: 120px; border: 1px solid #e3e1d9; border-radius: 8px; padding: 10px 14px; }
+  .summary > div { flex: 1; min-width: 120px; border: 1px solid #e3e1d9; border-radius: 8px; padding: 10px 14px; }
   .summary .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; }
   .summary .value { font-size: 16px; font-weight: bold; margin-top: 2px; }
   .filters { font-size: 11.5px; color: #6b7280; margin-bottom: 14px; }

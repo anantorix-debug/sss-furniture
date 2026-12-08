@@ -12,8 +12,6 @@ import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { Pagination } from '@/components/Pagination';
 import type { PaymentSource, UnifiedPaymentsResponse } from '@/types';
 import { ImportButton } from '@/components/ImportButton';
-import { InvestorPaymentForm } from '@/components/investors/InvestorPaymentForm';
-import type { InvestorTransaction } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 
@@ -24,8 +22,6 @@ const SOURCE_TABS: { value: '' | PaymentSource; label: string }[] = [
   { value: 'SUPPLIER', label: 'Suppliers' },
   { value: 'CARPENTER', label: 'Carpenters' },
   { value: 'EXPENSE', label: 'Expenses' },
-  { value: 'INVESTOR', label: 'Investors' },
-  { value: 'BANK_FINANCE', label: 'Bank Finance' },
 ];
 
 const SOURCE_LABEL: Record<PaymentSource, string> = {
@@ -34,8 +30,6 @@ const SOURCE_LABEL: Record<PaymentSource, string> = {
   SUPPLIER: 'Supplier',
   CARPENTER: 'Carpenter',
   EXPENSE: 'Expense',
-  INVESTOR: 'Investor',
-  BANK_FINANCE: 'Bank Finance',
 };
 
 const SOURCE_CHIP: Record<PaymentSource, ChipColor> = {
@@ -44,8 +38,6 @@ const SOURCE_CHIP: Record<PaymentSource, ChipColor> = {
   SUPPLIER: 'amber',
   CARPENTER: 'gray',
   EXPENSE: 'gray',
-  INVESTOR: 'darkGreen',
-  BANK_FINANCE: 'blue',
 };
 
 function PaymentsContent() {
@@ -60,8 +52,6 @@ function PaymentsContent() {
   const filtersActive = Boolean(source || search || from || to || mode || category);
   const [detailTarget, setDetailTarget] = useState<{ source: PaymentSource; relatedId: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
-  // Investor and bank entries open the payment form itself (new, or editing one entry).
-  const [investorForm, setInvestorForm] = useState<{ investorId?: string; entry?: InvestorTransaction } | null>(null);
 
   const queryParams = new URLSearchParams({
     ...(source ? { source } : {}),
@@ -106,12 +96,9 @@ function PaymentsContent() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-brand-900">Payments</h1>
-          <p className="text-sm text-brand-500 mt-1">Money received from customers, parties, investors and banks, and money paid to suppliers, carpenters, expenses and loan repayments.</p>
+          <p className="text-sm text-brand-500 mt-1">Money received from customers and parties, and money paid to suppliers, carpenters and for expenses.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button className="btn-secondary" onClick={() => setInvestorForm({})}>
-            + Investor / Bank Payment
-          </button>
           <ImportButton kind="payments" />
           <button className="btn-secondary" onClick={downloadPdf} disabled={downloading}>
             {downloading ? 'Preparing...' : 'Download PDF'}
@@ -120,8 +107,8 @@ function PaymentsContent() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Money Received" value={formatCurrency(data?.totalIn ?? 0)} accent="success" sub="Customers, parties, investors and banks" />
-        <StatCard label="Money Paid" value={formatCurrency(data?.totalOut ?? 0)} accent="warning" sub="Suppliers, carpenters, expenses and loan repayments" />
+        <StatCard label="Money Received" value={formatCurrency(data?.totalIn ?? 0)} accent="success" sub="From customers and party orders" />
+        <StatCard label="Money Paid" value={formatCurrency(data?.totalOut ?? 0)} accent="warning" sub="To suppliers, carpenters and expenses" />
         <StatCard label="Balance" value={formatCurrency(data?.net ?? 0)} sub="Received minus paid" />
       </div>
 
@@ -212,14 +199,7 @@ function PaymentsContent() {
               <tr
                 key={`${p.source}-${p.id}`}
                 className="cursor-pointer hover:bg-brand-50"
-                onClick={() =>
-                  p.source === 'INVESTOR' || p.source === 'BANK_FINANCE'
-                    ? setInvestorForm({
-                        investorId: p.relatedId,
-                        entry: { id: p.id, investorId: p.relatedId, type: p.entryType ?? 'INTEREST', date: p.date, amount: p.amount, paymentMode: p.mode, reference: null, notes: null, createdAt: p.date, updatedAt: p.date },
-                      })
-                    : setDetailTarget({ source: p.source, relatedId: p.relatedId })
-                }
+                onClick={() => setDetailTarget({ source: p.source, relatedId: p.relatedId })}
               >
                 <td>{formatDate(p.date)}</td>
                 <td>
@@ -239,21 +219,11 @@ function PaymentsContent() {
         )}
       </div>
 
-      {investorForm && <InvestorPaymentEditor target={investorForm} onClose={() => setInvestorForm(null)} />}
       {detailTarget && (
         <PaymentDetailModal source={detailTarget.source} relatedId={detailTarget.relatedId} onClose={() => setDetailTarget(null)} />
       )}
     </div>
   );
-}
-
-/** Opens the shared investor payment form; for an existing entry it loads the full entry first (ref no, notes). */
-function InvestorPaymentEditor({ target, onClose }: { target: { investorId?: string; entry?: InvestorTransaction }; onClose: () => void }) {
-  const { data } = useSWR<{ transactions?: InvestorTransaction[] }>(target.entry ? `/investors/${target.investorId}` : null, fetcher);
-  if (!target.entry) return <InvestorPaymentForm onClose={onClose} />;
-  const full = data?.transactions?.find((t) => t.id === target.entry!.id);
-  if (!full) return null;
-  return <InvestorPaymentForm investorId={target.investorId} entry={full} onClose={onClose} />;
 }
 
 export default function PaymentsPage() {

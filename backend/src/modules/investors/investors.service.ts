@@ -242,14 +242,27 @@ export class InvestorsService {
 
   /** Only an investment with no payment entries can be deleted; others are kept as history. */
   async remove(id: string, userId: string, userEmail?: string) {
-    const existing = await this.prisma.investor.findUnique({ where: { id }, include: { _count: { select: { transactions: true } } } });
+    const existing = await this.prisma.investor.findUnique({ where: { id }, include: { transactions: true } });
     if (!existing) throw new NotFoundException('Investor not found');
-    if (existing._count.transactions > 0) {
-      throw new BadRequestException('This has payment entries, so it is kept for history. Use "Mark as Settled" when it is fully repaid.');
-    }
-    await this.prisma.investor.delete({ where: { id } });
-    await this.audit.log({ userId, userEmail, action: 'INVESTOR_DELETED', targetType: 'Investor', targetId: id, metadata: { name: existing.name } });
-    return { success: true, message: 'Deleted.' };
+    // Deletes the investor with all its entries.
+    // The audit log keeps a copy of every entry for reference.
+    await this.prisma.$transaction([
+      this.prisma.investorTransaction.deleteMany({ where: { investorId: id } }),
+      this.prisma.investor.delete({ where: { id } }),
+    ]);
+    await this.audit.log({
+      userId,
+      userEmail,
+      action: 'INVESTOR_DELETED',
+      targetType: 'Investor',
+      targetId: id,
+      metadata: {
+        name: existing.name,
+        kind: existing.kind,
+        entries: existing.transactions.map((t) => ({ type: t.type, amount: Number(t.amount), date: t.date, note: t.notes ?? null })),
+      },
+    });
+    return { success: true, message: `Deleted with ${existing.transactions.length} entr${existing.transactions.length === 1 ? 'y' : 'ies'}.` };
   }
 
   async settle(id: string, date: string | undefined, userId: string, userEmail?: string) {
@@ -280,7 +293,7 @@ export class InvestorsService {
   }
 
   // ---------------------------------------------------------------------------
-  // Payment entries (these also appear on the Payments page)
+  // Payment entries (kept on the Investors page only, not in Payments)
   // ---------------------------------------------------------------------------
 
   /** Checks one new or changed entry against the investment, with the other entries as they are. */

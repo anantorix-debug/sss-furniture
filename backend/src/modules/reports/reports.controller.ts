@@ -22,6 +22,20 @@ export class ReportsController {
     return this.service.overview({ from, to });
   }
 
+  // The same report as a PDF for the chosen period.
+  @Get('overview-pdf')
+  async overviewPdf(
+    @Res() res: Response,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('periodLabel') periodLabel?: string,
+  ) {
+    const pdf = await this.service.overviewPdf({ from, to, periodLabel });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="business-report-${from || 'all'}-to-${to || 'now'}.pdf"`);
+    res.end(pdf);
+  }
+
   @Get('sales')
   sales(@Query('from') from?: string, @Query('to') to?: string, @Query('channel') channel?: 'CUSTOMER' | 'PARTY' | 'ALL') {
     return this.service.salesReport({ from, to, channel });

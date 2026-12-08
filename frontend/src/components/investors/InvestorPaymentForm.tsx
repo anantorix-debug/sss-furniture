@@ -11,8 +11,8 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { Investor, InvestorTransaction, InvestorTransactionType, InvestmentKind } from '@/types';
 
 /**
- * The one form for investor and bank finance money: used on the Investors page and on the
- * Payments page, so each payment is entered once and shows in both places.
+ * The one form for investor and bank finance money. These are kept on the Investors page
+ * only: they are not part of the Payments page or its balance.
  */
 
 const TYPE_OPTIONS: Record<InvestmentKind, { value: InvestorTransactionType; label: string; help: string }[]> = {
@@ -33,7 +33,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 /** Refresh everything that shows these numbers. */
 export const refreshInvestorData = () =>
-  globalMutate((key) => typeof key === 'string' && (key.startsWith('/investors') || key.startsWith('/payments')));
+  globalMutate((key) => typeof key === 'string' && key.startsWith('/investors'));
 
 export function InvestorPaymentForm({
   investorId,
@@ -41,7 +41,7 @@ export function InvestorPaymentForm({
   entry,
   onClose,
 }: {
-  /** Leave empty to pick the investor or bank in the form (Payments page). */
+  /** Leave empty to pick the investor or bank in the form. */
   investorId?: string;
   defaultType?: InvestorTransactionType;
   /** Edit an existing entry. */

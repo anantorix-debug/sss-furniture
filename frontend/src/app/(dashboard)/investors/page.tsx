@@ -165,7 +165,7 @@ export default function InvestorsPage() {
               );
             })}
           </div>
-          <p className="text-xs text-brand-500">Payments made here also show on the Payments page.</p>
+          <p className="text-xs text-brand-500">Investor and bank money is kept here only, not on the Payments page.</p>
         </div>
 
         <div className="card overflow-x-auto">
@@ -275,7 +275,7 @@ export default function InvestorsPage() {
                             { label: 'Download Statement', onClick: () => downloadStatement(inv) },
                             { label: 'Edit Details', onClick: () => setForm(inv) },
                             { label: 'Reopen', hidden: !inv.completed, onClick: () => setReopen(inv) },
-                            { label: 'Delete', danger: true, hidden: (inv.transactionsCount ?? 0) > 0, onClick: () => setRemove(inv) },
+                            { label: 'Delete', danger: true, onClick: () => setRemove(inv) },
                           ]}
                         />
                       </span>
@@ -309,7 +309,11 @@ export default function InvestorsPage() {
         {remove && (
           <ConfirmDialog
             title="Delete"
-            message={`Delete ${remove.name}? It has no payment entries.`}
+            message={
+              (remove.transactionsCount ?? 0) > 0
+                ? `Delete ${remove.name} and all ${remove.transactionsCount} of its entries (received ${formatCurrency(remove.summary.principalReceived)}, repaid ${formatCurrency(remove.summary.principalRepaid + remove.summary.interestPaid)})? This cannot be undone.`
+                : `Delete ${remove.name}? This cannot be undone.`
+            }
             confirmLabel="Delete"
             danger
             onConfirm={doRemove}

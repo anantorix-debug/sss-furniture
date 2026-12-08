@@ -1,13 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PdfService } from '../pdf/pdf.service';
-import { entryLabel, summarize, type EntryType, type InvestmentKind } from '../investors/finance';
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE' | 'INVESTOR' | 'BANK_FINANCE';
+export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE';
 
 export interface UnifiedPayment {
   id: string;
@@ -20,8 +19,6 @@ export interface UnifiedPayment {
   relatedId: string;
   categoryId?: string | null;
   direction: 'IN' | 'OUT';
-  /** Investor and bank entries: the entry type (INVESTMENT, INTEREST, PRINCIPAL, EMI, PAYOUT). */
-  entryType?: string;
 }
 
 const SOURCE_LABEL: Record<PaymentSource, string> = {
@@ -30,8 +27,6 @@ const SOURCE_LABEL: Record<PaymentSource, string> = {
   SUPPLIER: 'Supplier',
   CARPENTER: 'Carpenter',
   EXPENSE: 'Expense',
-  INVESTOR: 'Investor',
-  BANK_FINANCE: 'Bank Finance',
 };
 
 @Injectable()
@@ -47,8 +42,7 @@ export class PaymentsService {
         ? { gte: params.from ? new Date(params.from) : undefined, lte: params.to ? new Date(params.to) : undefined }
         : undefined;
 
-    const wantInvestor = !params.source || params.source === 'INVESTOR' || params.source === 'BANK_FINANCE';
-    const [customerPayments, partyPayments, supplierPayments, carpenterPayments, expenses, investors] = await Promise.all([
+    const [customerPayments, partyPayments, supplierPayments, carpenterPayments, expenses] = await Promise.all([
       !params.source || params.source === 'CUSTOMER_ORDER'
         ? this.prisma.customerOrderPayment.findMany({
             where: { date: dateFilter },
@@ -77,52 +71,7 @@ export class PaymentsService {
             },
           })
         : [],
-      // All entries are loaded so each EMI can be split into interest and principal in date order.
-      wantInvestor
-        ? this.prisma.investor.findMany({
-            where: params.source === 'INVESTOR' ? { kind: { not: 'BANK' } } : params.source === 'BANK_FINANCE' ? { kind: 'BANK' } : undefined,
-            include: { transactions: true },
-          })
-        : [],
     ]);
-
-    const investorPayments: UnifiedPayment[] = [];
-    for (const inv of investors) {
-      const kind: InvestmentKind = inv.kind === 'BANK' ? 'BANK' : 'INVESTOR';
-      const entries = inv.transactions.map((t) => ({ id: t.id, type: t.type as EntryType, date: t.date, amount: Number(t.amount), createdAt: t.createdAt }));
-      const { splits } = summarize(
-        {
-          kind,
-          annualRate: inv.annualRate != null ? Number(inv.annualRate) : null,
-          monthlyRate: inv.monthlyRate != null ? Number(inv.monthlyRate) : null,
-          tenureMonths: inv.tenureMonths,
-          emiAmount: inv.emiAmount != null ? Number(inv.emiAmount) : null,
-          emiStartDate: inv.emiStartDate,
-          settledAt: inv.settledAt,
-        },
-        entries,
-      );
-      for (const t of inv.transactions) {
-        if (dateFilter && ((dateFilter.gte && t.date < dateFilter.gte) || (dateFilter.lte && t.date > dateFilter.lte))) continue;
-        const split = splits[t.id];
-        const label = entryLabel(kind, t.type as EntryType);
-        const detail = split
-          ? `${label} (Interest ₹${split.interest.toLocaleString('en-IN')} + Principal ₹${split.principal.toLocaleString('en-IN')}${split.advance ? ` + Advance ₹${split.advance.toLocaleString('en-IN')}` : ''})`
-          : label;
-        investorPayments.push({
-          id: t.id,
-          source: kind === 'BANK' ? 'BANK_FINANCE' : 'INVESTOR',
-          date: t.date,
-          amount: Number(t.amount),
-          mode: t.paymentMode,
-          note: t.notes ? `${detail} · ${t.notes}` : detail,
-          relatedName: inv.name,
-          relatedId: inv.id,
-          direction: t.type === 'INVESTMENT' ? 'IN' : 'OUT',
-          entryType: t.type,
-        });
-      }
-    }
 
     const unified: UnifiedPayment[] = [
       ...customerPayments.map((p) => ({
@@ -181,7 +130,6 @@ export class PaymentsService {
         categoryId: e.category.id,
         direction: 'OUT' as const,
       })),
-      ...investorPayments,
     ];
 
     const modeFilter = params.mode?.trim().toLowerCase();
