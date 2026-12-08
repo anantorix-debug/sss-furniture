@@ -41,10 +41,8 @@ function emiFor(principal: number, monthlyRate: number, months: number) {
   return Math.round(((principal * r * f) / (f - 1)) * 100) / 100;
 }
 
-const terms = (inv: Investor) =>
-  inv.kind === 'BANK'
-    ? `${inv.monthlyRate ?? 0}% / month · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}`
-    : `${inv.monthlyRate ?? 0}% / month`;
+const rateOf = (inv: Investor) => inv.rateText ?? `${inv.monthlyRate ?? 0}% / month`;
+const terms = (inv: Investor) => (inv.kind === 'BANK' ? `${rateOf(inv)} · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}` : rateOf(inv));
 
 type PayTarget = { investorId: string; type?: InvestorTransactionType; entry?: InvestorTransaction };
 
@@ -379,6 +377,11 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
   const [mode, setMode] = useState('');
   const [reference, setReference] = useState('');
   const [monthlyRate, setMonthlyRate] = useState(investor?.monthlyRate != null ? String(investor.monthlyRate) : '');
+  // Bank: rate and tenure are entered the way banks quote them (% per year, years), or per month.
+  const savedYearly = investor?.kind === 'BANK' && investor.annualRate != null;
+  const [rateUnit, setRateUnit] = useState<'YEAR' | 'MONTH'>(investor && !savedYearly ? 'MONTH' : 'YEAR');
+  const [bankRate, setBankRate] = useState(savedYearly ? String(investor!.annualRate) : investor?.kind === 'BANK' && investor.monthlyRate != null ? String(investor.monthlyRate) : '');
+  const [tenureUnit, setTenureUnit] = useState<'YEARS' | 'MONTHS'>(investor ? 'MONTHS' : 'YEARS');
   const [tenure, setTenure] = useState(investor?.tenureMonths != null ? String(investor.tenureMonths) : '');
   const [emi, setEmi] = useState(investor?.emiAmount != null ? String(investor.emiAmount) : '');
   const [emiStart, setEmiStart] = useState(investor?.emiStartDate ? investor.emiStartDate.slice(0, 10) : '');
@@ -391,14 +394,19 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
   const bank = kind === 'BANK';
 
   const loanAmount = isEdit ? investor!.summary.principalReceived : Number(amount);
-  const autoEmi = emiFor(loanAmount, Number(monthlyRate), Number(tenure));
+  const months = tenureUnit === 'YEARS' ? Math.round(Number(tenure) * 12) : Math.round(Number(tenure));
+  const bankMonthly = rateUnit === 'YEAR' ? Number(bankRate) / 12 : Number(bankRate);
+  const autoEmi = emiFor(loanAmount, bankMonthly, months);
+  const shownEmi = Number(emi) > 0 ? Number(emi) : autoEmi;
+  const totalPayable = shownEmi * months;
   const modeValue = mode || modes?.find((m) => m.name.toUpperCase() === 'UPI-HDFC')?.name || modes?.[0]?.name || '';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) return toast.error(bank ? 'Enter the bank name' : 'Enter the investor name');
-    if (monthlyRate === '') return toast.error('Enter the interest % per month (0 if none)');
-    if (bank && !(Number(tenure) > 0)) return toast.error('Enter the number of EMIs');
+    if (bank && bankRate === '') return toast.error('Enter the rate of interest (0 if none)');
+    if (!bank && monthlyRate === '') return toast.error('Enter the interest % per month (0 if none)');
+    if (bank && !(months > 0)) return toast.error('Enter the tenure');
     setSaving(true);
     const payload: Record<string, unknown> = {
       kind,
@@ -412,8 +420,8 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
       joinedDate,
       ...(bank
         ? {
-            monthlyRate: Number(monthlyRate),
-            tenureMonths: Number(tenure),
+            ...(rateUnit === 'YEAR' ? { annualRate: Number(bankRate) } : { monthlyRate: Number(bankRate) }),
+            tenureMonths: months,
             emiAmount: emi ? Number(emi) : isEdit ? null : undefined,
             emiStartDate: emiStart || nextMonth(joinedDate),
           }
@@ -494,20 +502,47 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
           <div className="rounded-lg border border-brand-100 p-3 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:items-end">
               <div>
-                <label className="label whitespace-nowrap" htmlFor="inv-brate">Interest % / month *</label>
-                <input id="inv-brate" type="number" step="0.001" min="0" max="100" className="input w-full" value={monthlyRate} onChange={(e) => setMonthlyRate(e.target.value)} placeholder="e.g. 1" />
+                <label className="label whitespace-nowrap" htmlFor="inv-brate">Rate of interest *</label>
+                <div className="flex gap-1">
+                  <input id="inv-brate" type="number" step="0.001" min="0" max="100" className="input w-full min-w-0" value={bankRate} onChange={(e) => setBankRate(e.target.value)} placeholder={rateUnit === 'YEAR' ? 'e.g. 18' : 'e.g. 1.5'} />
+                  <select aria-label="Rate per" className="input w-auto px-2" value={rateUnit} onChange={(e) => setRateUnit(e.target.value as 'YEAR' | 'MONTH')}>
+                    <option value="YEAR">% / year</option>
+                    <option value="MONTH">% / month</option>
+                  </select>
+                </div>
               </div>
               <div>
-                <label className="label whitespace-nowrap" htmlFor="inv-tenure">No. of EMIs *</label>
-                <input id="inv-tenure" type="number" step="1" min="1" max="600" className="input w-full" value={tenure} onChange={(e) => setTenure(e.target.value)} placeholder="e.g. 36" />
+                <label className="label whitespace-nowrap" htmlFor="inv-tenure">Tenure *</label>
+                <div className="flex gap-1">
+                  <input id="inv-tenure" type="number" step={tenureUnit === 'YEARS' ? '0.5' : '1'} min="0" max={tenureUnit === 'YEARS' ? '50' : '600'} className="input w-full min-w-0" value={tenure} onChange={(e) => setTenure(e.target.value)} placeholder={tenureUnit === 'YEARS' ? 'e.g. 3' : 'e.g. 36'} />
+                  <select aria-label="Tenure in" className="input w-auto px-2" value={tenureUnit} onChange={(e) => setTenureUnit(e.target.value as 'YEARS' | 'MONTHS')}>
+                    <option value="YEARS">Years</option>
+                    <option value="MONTHS">Months</option>
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="label whitespace-nowrap" htmlFor="inv-emistart">First EMI date</label>
                 <input id="inv-emistart" type="date" className="input w-full" value={emiStart || nextMonth(joinedDate)} onChange={(e) => setEmiStart(e.target.value)} />
               </div>
             </div>
+
+            <div className="rounded-lg bg-brand-50 px-4 py-3" data-testid="emi-result">
+              <p className="text-sm text-brand-600">Your EMI is</p>
+              <p className="text-2xl font-bold text-brand-800">
+                {shownEmi > 0 ? formatCurrency(Math.round(shownEmi)) : '₹ -'}
+                <span className="text-sm font-medium text-brand-600"> / month</span>
+              </p>
+              {shownEmi > 0 && months > 0 && loanAmount > 0 && (
+                <p className="text-xs text-brand-500 mt-1">
+                  {months} EMIs{rateUnit === 'YEAR' && Number(bankRate) > 0 ? ` · ${Math.round((Number(bankRate) / 12) * 10000) / 10000}% per month` : ''} · Total interest{' '}
+                  {formatCurrency(Math.round(totalPayable - loanAmount))} · Total payable {formatCurrency(Math.round(totalPayable))}
+                </p>
+              )}
+            </div>
+
             <div>
-              <label className="label" htmlFor="inv-emi">EMI amount (₹)</label>
+              <label className="label" htmlFor="inv-emi">EMI from bank letter (₹, optional)</label>
               <input
                 id="inv-emi"
                 type="number"
@@ -516,11 +551,11 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
                 className="input w-full"
                 value={emi}
                 onChange={(e) => setEmi(e.target.value)}
-                placeholder={autoEmi > 0 ? `${autoEmi} (worked out)` : 'Worked out from amount, rate and EMIs'}
+                placeholder={autoEmi > 0 ? `${autoEmi} (worked out)` : 'Leave empty to use the worked-out EMI'}
               />
               <p className="text-xs text-brand-500 mt-1">
-                Leave empty to use the worked-out EMI{autoEmi > 0 ? ` of ${formatCurrency(autoEmi)}` : ''}, or enter the EMI from the bank letter. If an EMI is not paid, its
-                interest and principal carry forward to the next month.
+                Leave empty to use the worked-out EMI. If your bank&apos;s EMI differs by a few rupees, enter it here. If an EMI is not paid, its interest and principal carry
+                forward to the next month.
               </p>
             </div>
           </div>

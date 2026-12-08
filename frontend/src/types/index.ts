@@ -1195,6 +1195,8 @@ export interface Investor {
   bankDetails?: string | null;
   monthlyRate?: number | null;
   annualRate?: number | null;
+  /** The rate as entered, e.g. "18% / year (1.5% / month)". */
+  rateText?: string;
   tenureMonths?: number | null;
   emiAmount?: number | null;
   emiStartDate?: string | null;

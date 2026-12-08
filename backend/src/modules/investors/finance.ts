@@ -317,7 +317,8 @@ function bankSummary(terms: FinanceTerms, entries: FinanceEntry[], asOf: Date): 
       tenure,
       left: emisLeft,
       nextDate,
-      overdue: dueTotal > 0.5 && emiAmount > 0 ? Math.ceil(dueTotal / emiAmount - 0.001) : 0,
+      // Months behind: never more than the EMI dates that have come (interest can exceed the EMI if the rate is wrong).
+      overdue: dueTotal > 0.5 && emiAmount > 0 ? Math.min(duesSoFar, Math.ceil(dueTotal / emiAmount - 0.001)) : 0,
     },
     splits,
     canSettle: received > 0 && principalLeft < 1,

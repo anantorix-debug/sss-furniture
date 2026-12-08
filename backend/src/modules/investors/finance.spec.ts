@@ -124,3 +124,33 @@ describe('bank finance: EMI with % per month', () => {
     expect(s.monthlyPayment).toBe(8884.88);
   });
 });
+
+describe('bank finance quoted per year, like bank EMI calculators', () => {
+  it('₹10,00,000 at 18% a year for 3 years is ₹36,152 a month', () => {
+    // 18% a year = 1.5% a month, 36 EMIs (Aditya Birla Capital's calculator shows ₹36,152).
+    expect(emiFor(1000000, 18 / 12, 36)).toBe(36152.4);
+    const loan10L: FinanceEntry = { id: 'L', type: 'INVESTMENT', date: d('2026-01-05'), amount: 1000000 };
+    const s = summarize({ kind: 'BANK', annualRate: 18, tenureMonths: 36, emiAmount: 36152.4, emiStartDate: d('2026-02-05') }, [loan10L], d('2026-02-05'));
+    expect(s.dueNow.interest).toBe(15000);
+    expect(s.dueNow.principal).toBe(21152.4);
+  });
+
+  it('keeps an odd yearly rate exact (9.99% a year)', () => {
+    expect(emiFor(500000, 9.99 / 12, 24)).toBe(23070.16);
+  });
+});
+
+describe('months behind', () => {
+  it('is never more than the EMI dates that have come', () => {
+    // A rate typed per month by mistake (18% a month): interest is bigger than the EMI, but only 1 EMI date has passed.
+    const loan: FinanceEntry = { id: 'L', type: 'INVESTMENT', date: d('2026-10-27'), amount: 957599 };
+    const s = summarize({ kind: 'BANK', monthlyRate: 18, tenureMonths: 36, emiAmount: 37000, emiStartDate: d('2026-12-04') }, [loan], d('2026-12-08'));
+    expect(s.dueNow.interest).toBe(172367.82);
+    expect(s.emi?.overdue).toBe(1);
+    // The same loan at 18% a year: 1 EMI of ₹37,000 due (interest ₹14,363.98 + principal ₹22,636.02).
+    const y = summarize({ kind: 'BANK', annualRate: 18, tenureMonths: 36, emiAmount: 37000, emiStartDate: d('2026-12-04') }, [loan], d('2026-12-08'));
+    expect(y.dueNow.total).toBe(37000);
+    expect(y.dueNow.interest).toBe(14363.98);
+    expect(y.emi?.overdue).toBe(1);
+  });
+});

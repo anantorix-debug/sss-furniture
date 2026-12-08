@@ -44,9 +44,8 @@ function termsOf(inv: InvestorRow | Prisma.InvestorGetPayload<object>): FinanceT
   const kind = (inv.kind === 'BANK' ? 'BANK' : 'INVESTOR') as InvestmentKind;
   return {
     kind,
-    // Both kinds use % per month. An old bank record with only a yearly rate is shown per month.
-    monthlyRate:
-      inv.monthlyRate != null ? num(inv.monthlyRate) : kind === 'BANK' && inv.annualRate != null ? Math.round((num(inv.annualRate) / 12) * 1000) / 1000 : null,
+    // A bank rate may be saved per year (as banks quote it) or per month; the yearly one is used exactly (÷ 12).
+    monthlyRate: inv.monthlyRate != null ? num(inv.monthlyRate) : kind === 'BANK' && inv.annualRate != null ? num(inv.annualRate) / 12 : null,
     annualRate: inv.annualRate != null ? num(inv.annualRate) : null,
     tenureMonths: inv.tenureMonths,
     emiAmount: inv.emiAmount != null ? num(inv.emiAmount) : null,
@@ -54,6 +53,17 @@ function termsOf(inv: InvestorRow | Prisma.InvestorGetPayload<object>): FinanceT
     settledAt: inv.settledAt,
   };
 }
+
+/** The rate as it was entered: "18% / year (1.5% / month)" or "1.5% / month". */
+function rateText(t: FinanceTerms) {
+  const perMonth = Math.round((t.monthlyRate ?? 0) * 10000) / 10000;
+  if (t.kind === 'BANK' && t.annualRate != null) return `${t.annualRate}% / year (${perMonth}% / month)`;
+  return `${perMonth}% / month`;
+}
+
+/** Bank rate in % per month from what the user sent (yearly rate wins when given). */
+const monthlyFrom = (dto: { monthlyRate?: number | null; annualRate?: number | null }) =>
+  dto.annualRate != null ? dto.annualRate / 12 : dto.monthlyRate ?? 0;
 
 function entriesOf(txs: { id: string; type: string; date: Date; amount: Prisma.Decimal | number; createdAt: Date }[]): FinanceEntry[] {
   return txs.map((t) => ({ id: t.id, type: t.type as EntryType, date: t.date, amount: num(t.amount), createdAt: t.createdAt }));
@@ -76,6 +86,7 @@ export class InvestorsService {
       kind: terms.kind,
       monthlyRate: terms.monthlyRate,
       annualRate: terms.annualRate,
+      rateText: rateText(terms),
       emiAmount: terms.emiAmount,
       completed: isCompleted(inv.status),
       summary,
@@ -90,7 +101,7 @@ export class InvestorsService {
 
   private validateTerms(kind: InvestmentKind, dto: Partial<CreateInvestorDto>) {
     if (kind === 'BANK') {
-      if (dto.monthlyRate == null) throw new BadRequestException('Enter the bank interest rate (% per month).');
+      if (dto.monthlyRate == null && dto.annualRate == null) throw new BadRequestException('Enter the bank interest rate (% per year or % per month).');
       if (!dto.tenureMonths) throw new BadRequestException('Enter the number of EMIs (months).');
     } else if (dto.monthlyRate == null) {
       throw new BadRequestException('Enter the interest rate (% per month). Use 0 if there is no interest.');
@@ -110,7 +121,7 @@ export class InvestorsService {
     let emiAmount = dto.emiAmount ?? null;
     let emiStartDate = dto.emiStartDate ? new Date(dto.emiStartDate) : null;
     if (kind === 'BANK') {
-      if (!emiAmount && initialInvestment) emiAmount = emiFor(initialInvestment, dto.monthlyRate ?? 0, dto.tenureMonths ?? 0);
+      if (!emiAmount && initialInvestment) emiAmount = emiFor(initialInvestment, monthlyFrom(dto), dto.tenureMonths ?? 0);
       if (!emiStartDate) emiStartDate = addMonths(start, 1);
     }
 
@@ -124,8 +135,9 @@ export class InvestorsService {
           address: dto.address?.trim() || null,
           panNumber: dto.panNumber?.trim() || null,
           bankDetails: dto.bankDetails?.trim() || null,
-          monthlyRate: decimalOrNull(dto.monthlyRate ?? null),
-          annualRate: null,
+          // A bank keeps the yearly rate exactly when it was given that way.
+          monthlyRate: kind === 'BANK' && dto.annualRate != null ? null : decimalOrNull(dto.monthlyRate ?? null),
+          annualRate: kind === 'BANK' && dto.annualRate != null ? decimalOrNull(dto.annualRate) : null,
           tenureMonths: kind === 'BANK' ? dto.tenureMonths ?? null : null,
           emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
           emiStartDate: kind === 'BANK' ? emiStartDate : null,
@@ -203,8 +215,10 @@ export class InvestorsService {
       const bad = existing.transactions.find((t) => !ALLOWED_TYPES[kind].includes(t.type as EntryType) && t.type !== 'PAYOUT');
       if (bad) throw new BadRequestException(`This has ${entryLabel(existing.kind as InvestmentKind, bad.type as EntryType)} entries, so it cannot be changed to ${kind === 'BANK' ? 'Bank Finance' : 'Investor'}.`);
     }
+    const yearly = kind === 'BANK' && dto.annualRate != null;
     const merged = {
-      monthlyRate: dto.monthlyRate !== undefined ? dto.monthlyRate : termsOf(existing).monthlyRate ?? null,
+      annualRate: yearly ? dto.annualRate : dto.monthlyRate !== undefined ? null : kind === 'BANK' ? (existing.annualRate != null ? num(existing.annualRate) : null) : null,
+      monthlyRate: yearly ? null : dto.monthlyRate !== undefined ? dto.monthlyRate : existing.monthlyRate != null ? num(existing.monthlyRate) : null,
       tenureMonths: dto.tenureMonths !== undefined ? dto.tenureMonths : existing.tenureMonths,
     };
     this.validateTerms(kind, merged);
@@ -213,7 +227,7 @@ export class InvestorsService {
     if (kind === 'BANK' && dto.emiAmount === null) {
       // Cleared by the user: work it out again from the loan received.
       const received = existing.transactions.filter((t) => t.type === 'INVESTMENT').reduce((s, t) => s + num(t.amount), 0);
-      emiAmount = emiFor(received, merged.monthlyRate ?? 0, merged.tenureMonths ?? 0) || null;
+      emiAmount = emiFor(received, monthlyFrom(merged), merged.tenureMonths ?? 0) || null;
     }
 
     await this.prisma.investor.update({
@@ -226,9 +240,9 @@ export class InvestorsService {
         address: dto.address !== undefined ? dto.address?.trim() || null : undefined,
         panNumber: dto.panNumber !== undefined ? dto.panNumber?.trim() || null : undefined,
         bankDetails: dto.bankDetails !== undefined ? dto.bankDetails?.trim() || null : undefined,
-        monthlyRate: decimalOrNull(dto.monthlyRate),
-        // Once a monthly rate is saved, the old yearly rate is no longer used.
-        annualRate: dto.monthlyRate !== undefined ? null : undefined,
+        // Only one of the two is kept: the yearly rate (bank) or the monthly rate.
+        monthlyRate: yearly ? null : decimalOrNull(dto.monthlyRate),
+        annualRate: yearly ? decimalOrNull(dto.annualRate) : dto.monthlyRate !== undefined ? null : undefined,
         tenureMonths: kind === 'BANK' ? dto.tenureMonths : null,
         emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
         emiStartDate: kind === 'BANK' ? (dto.emiStartDate !== undefined ? (dto.emiStartDate ? new Date(dto.emiStartDate) : null) : undefined) : null,
@@ -508,7 +522,7 @@ export class InvestorsService {
         kind: terms.kind,
         status: isCompleted(inv.status) ? 'SETTLED' : 'ACTIVE',
         settledAt: inv.settledAt,
-        rate: `${terms.monthlyRate ?? 0}% / month`,
+        rate: rateText(terms),
         ...s,
         splits: undefined,
         period: { received: round(period.received), interestPaid: round(period.interestPaid), principalRepaid: round(period.principalRepaid) },
@@ -619,8 +633,8 @@ export class InvestorsService {
       )
       .join('');
     const terms = bank
-      ? `${inv.monthlyRate ?? 0}% per month · EMI ${rupees(s.emi?.amount ?? 0)} × ${inv.tenureMonths ?? '-'} months${inv.emiStartDate ? ` from ${ymd(inv.emiStartDate)}` : ''}`
-      : `${inv.monthlyRate ?? 0}% per month on the principal left`;
+      ? `${inv.rateText} · EMI ${rupees(s.emi?.amount ?? 0)} × ${inv.tenureMonths ?? '-'} months${inv.emiStartDate ? ` from ${ymd(inv.emiStartDate)}` : ''}`
+      : `${inv.rateText} on the principal left`;
 
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Statement - ${escapeHtml(inv.name)}</title>
       <style>${REPORT_PDF_STYLES}
