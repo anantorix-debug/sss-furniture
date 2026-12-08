@@ -208,7 +208,10 @@ export async function apiFetch<T = unknown>(path: string, options: RequestOption
     // banner alongside this for extra context, or pass `silent: true` (e.g.
     // the login form, which already shows the error inline right where the
     // user is looking) to skip it.
-    if (!options.silent) toast.error(finalMessage);
+    // A 401 here means "not signed in" (the refresh above already failed): the app sends
+    // the user to the login page, so a red "Unauthorized" toast would only be noise.
+    const notSignedIn = res.status === 401 && !skipAuth;
+    if (!options.silent && !notSignedIn) toast.error(finalMessage);
     throw new ApiError(res.status, finalMessage, data);
   }
 

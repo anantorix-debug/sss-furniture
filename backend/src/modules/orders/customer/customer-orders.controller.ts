@@ -154,11 +154,19 @@ export class CustomerOrdersController {
 
   @Roles(Role.ADMIN)
   @Get(':id/pdf')
-  async downloadPdf(@Param('id') id: string, @Res() res: Response, @Query('recipientType') recipientType?: string) {
-    const buffer = await this.service.generatePdf(id, recipientType === 'employee' ? 'employee' : 'customer');
+  async downloadPdf(
+    @Param('id') id: string,
+    @Res() res: Response,
+    @Query('recipientType') recipientType?: string,
+    @Query('type') type?: string,
+  ) {
+    const employee = recipientType === 'employee';
     const order = await this.service.findOne(id);
+    const docType = this.service.pdfDocType(order, type);
+    const buffer = await this.service.generatePdf(id, employee ? 'employee' : 'customer', docType);
+    const name = employee ? 'Order Details' : docType === 'bill' ? 'Bill' : 'Estimate';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Order Confirmation - ${order.orderId}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${name} - ${order.orderId}.pdf"`);
     res.send(buffer);
   }
 

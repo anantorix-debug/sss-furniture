@@ -219,7 +219,7 @@ body {
 .animate-money-bar { transform-origin: left; animation: money-bar 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .animate-money-glow { animation: money-glow 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .animate-money-rise, .animate-money-bar, .animate-money-glow { animation: none; }
+  .animate-money-bar, .animate-money-glow { animation: none; }
 }
 
 /* ---- App-wide motion (iOS-style spring easing) ----
@@ -248,8 +248,14 @@ main a.card:hover, main button.card:hover, main .card.cursor-pointer:hover {
   box-shadow: 0 1px 0 0 rgba(255,255,255,0.7) inset, 0 18px 40px -12px rgba(60,20,30,0.25);
 }
 
+/* PCs with Windows "Animation effects" off ask for reduced motion: keep gentle fades
+   (no sliding, scaling or bouncing) so the app still feels alive without movement. */
+@keyframes soft-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .animate-page-in, .animate-fade-in, .animate-modal-pop, .animate-nav-pill, main .card { animation: none !important; transition: none !important; }
+  .animate-page-in, .animate-modal-pop, .animate-nav-pill, main .card, .animate-money-rise {
+    animation: soft-fade 0.35s ease-out backwards !important;
+  }
+  main .card:hover, main a.card:hover { transform: none !important; }
 }
 
 /* Sidebar menu scroll: thin glass scrollbar that brightens on hover, soft fade at the edges. */

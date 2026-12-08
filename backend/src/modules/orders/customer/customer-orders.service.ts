@@ -782,12 +782,19 @@ export class CustomerOrdersService {
   // every WhatsApp order-confirmation message; everything below it (item
   // boxes, payment summary, grand total) is generated from the real order
   // data instead of copied text.
-  // Order PDF (download / WhatsApp) in the SSS Quotation layout - one block
+  // Order PDF (download / WhatsApp) - Estimate or Bill for the customer - one block
   // per line with its spec boxes and price. The employee copy leaves out
   // prices and payments.
-  async generatePdf(id: string, recipientType: 'customer' | 'employee' = 'customer'): Promise<Buffer> {
+  /** Customer PDF kind: asked for explicitly, else Bill once delivered, Estimate before that. */
+  pdfDocType(order: { deliveryStatus?: string | null }, requested?: string | null): 'estimate' | 'bill' {
+    if (requested === 'bill' || requested === 'estimate') return requested;
+    return order.deliveryStatus === 'DELIVERED' ? 'bill' : 'estimate';
+  }
+
+  async generatePdf(id: string, recipientType: 'customer' | 'employee' = 'customer', docType?: 'estimate' | 'bill'): Promise<Buffer> {
     const order = await this.findOne(id);
     const isEmployee = recipientType === 'employee';
+    const kind = docType ?? this.pdfDocType(order);
     const gallery = ((order as any).galleryImages as Array<{ url: string; caption?: string | null; modelNo?: string | null }> ?? []);
 
     const lines: QuotationLine[] = order.items.length
@@ -827,7 +834,7 @@ export class CustomerOrdersService {
           },
         ];
     const html = buildQuotationHtml({
-      title: isEmployee ? 'Order Details' : 'Quotation',
+      title: isEmployee ? 'Order Details' : kind === 'bill' ? 'Bill' : 'Estimate',
       docNo: order.jobNumber ?? order.orderId,
       date: order.orderDate,
       partyLabel: isEmployee ? 'For' : 'Customer',
@@ -846,12 +853,14 @@ export class CustomerOrdersService {
     if (!order.phone) {
       return { sent: false, reason: 'no_customer_phone' as const };
     }
-    const buffer = await this.generatePdf(id);
+    const kind = this.pdfDocType(order);
+    const label = kind === 'bill' ? 'Bill' : 'Estimate';
+    const buffer = await this.generatePdf(id, 'customer', kind);
     return this.whatsapp.sendDocument(order.phone, {
       buffer,
-      filename: `Order Confirmation - ${order.orderId}.pdf`,
+      filename: `${label} - ${order.orderId}.pdf`,
       mimetype: 'application/pdf',
-      caption: `Order confirmation ${order.orderId} - ${order.product} - SSS Furniture`,
+      caption: `${label} ${order.orderId} - ${order.product} - SSS Furniture`,
     });
   }
 }

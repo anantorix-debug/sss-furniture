@@ -448,7 +448,7 @@ export function WhatsAppModal({
                   disabled={attachingPdf}
                   className="btn-secondary text-xs mt-2"
                 >
-                  {attachingPdf ? 'Attaching PDF...' : '📄 Attach Order Confirmation PDF'}
+                  {attachingPdf ? 'Attaching PDF...' : `📄 Attach ${pdfFilename ? pdfFilename.replace(/\.pdf$/i, '').replace(/ - .*$/, '') : 'PDF'}`}
                 </button>
               )}
               {mediaFile && (
