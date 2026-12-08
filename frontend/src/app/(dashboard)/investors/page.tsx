@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import useSWR, { mutate as globalMutate } from 'swr';
+import Link from 'next/link';
+import useSWR from 'swr';
 import { fetcher } from '@/lib/swr';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -14,129 +15,92 @@ import { Modal } from '@/components/Modal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ActionsMenu } from '@/components/ActionsMenu';
 import { InlineLoader } from '@/components/PageLoader';
-import type { Investor, InvestorPnlBreakdown, InvestorPnlCalculation, InvestorTransaction } from '@/types';
+import { InvestorPaymentForm, refreshInvestorData } from '@/components/investors/InvestorPaymentForm';
+import type { Investor, InvestorTransaction, InvestorTransactionType, InvestmentKind } from '@/types';
 
-type PeriodKey = 'this-month' | 'last-month' | 'this-year' | 'all' | 'custom';
-const PERIODS: { key: PeriodKey; label: string }[] = [
-  { key: 'this-month', label: 'This Month' },
-  { key: 'last-month', label: 'Last Month' },
-  { key: 'this-year', label: 'This Year' },
-  { key: 'all', label: 'All Time' },
-  { key: 'custom', label: 'Pick Dates' },
-];
-
-const PAYMENT_MODES: { value: string; label: string }[] = [
-  { value: 'CASH', label: 'Cash' },
-  { value: 'UPI-HDFC', label: 'UPI-HDFC' },
-  { value: 'IOB', label: 'IOB' },
-  { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
-  { value: 'GPAY', label: 'GPay' },
-  { value: 'UPI', label: 'UPI' },
-  { value: 'CHEQUE', label: 'Cheque' },
-  { value: 'OTHER', label: 'Other' },
+type View = 'ACTIVE' | 'COMPLETED' | 'ALL';
+const VIEWS: { key: View; label: string }[] = [
+  { key: 'ACTIVE', label: 'Active' },
+  { key: 'COMPLETED', label: 'Completed' },
+  { key: 'ALL', label: 'All' },
 ];
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => iso(new Date());
-const modeLabel = (mode?: string | null) => PAYMENT_MODES.find((m) => m.value === mode)?.label ?? mode ?? '-';
+const nextMonth = (from: string) => {
+  const d = new Date(`${from}T00:00:00`);
+  d.setMonth(d.getMonth() + 1);
+  return iso(d);
+};
 
-// Everything on this page reads from /investors..., so any save refreshes it all.
-const refreshAll = () => globalMutate((key) => typeof key === 'string' && key.startsWith('/investors'));
+function emiFor(principal: number, annualRate: number, months: number) {
+  if (!(principal > 0) || !(months > 0)) return 0;
+  const r = annualRate / 1200;
+  if (r === 0) return Math.round((principal / months) * 100) / 100;
+  const f = Math.pow(1 + r, months);
+  return Math.round(((principal * r * f) / (f - 1)) * 100) / 100;
+}
 
-type MoneyTarget =
-  | { kind: 'add'; investor: Investor }
-  | { kind: 'pay'; investor: Investor; share?: InvestorPnlBreakdown }
-  | { kind: 'edit'; investor: Investor; tx: InvestorTransaction };
+const terms = (inv: Investor) =>
+  inv.kind === 'BANK'
+    ? `${inv.annualRate ?? 0}% / year · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}`
+    : `${inv.monthlyRate ?? 0}% / month`;
+
+type PayTarget = { investorId: string; type?: InvestorTransactionType; entry?: InvestorTransaction };
 
 export default function InvestorsPage() {
-  const [periodKey, setPeriodKey] = useState<PeriodKey>('this-month');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [showInactive, setShowInactive] = useState(false);
+  const [view, setView] = useState<View>('ACTIVE');
+  const { data: all, isLoading } = useSWR<Investor[]>('/investors', fetcher);
 
-  const [formInvestor, setFormInvestor] = useState<Investor | 'new' | null>(null);
-  const [moneyTarget, setMoneyTarget] = useState<MoneyTarget | null>(null);
-  const [historyInvestor, setHistoryInvestor] = useState<Investor | null>(null);
-  const [removeInvestor, setRemoveInvestor] = useState<Investor | null>(null);
-  const [downloadingReport, setDownloadingReport] = useState(false);
+  const [form, setForm] = useState<Investor | 'new' | null>(null);
+  const [pay, setPay] = useState<PayTarget | null>(null);
+  const [history, setHistory] = useState<Investor | null>(null);
+  const [settle, setSettle] = useState<Investor | null>(null);
+  const [reopen, setReopen] = useState<Investor | null>(null);
+  const [remove, setRemove] = useState<Investor | null>(null);
 
-  const range = useMemo(() => {
-    const now = new Date();
-    if (periodKey === 'this-month') return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
-    if (periodKey === 'last-month') {
-      return { from: iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: iso(new Date(now.getFullYear(), now.getMonth(), 0)) };
-    }
-    if (periodKey === 'this-year') return { from: iso(new Date(now.getFullYear(), 0, 1)), to: iso(now) };
-    if (periodKey === 'custom') return { from: customFrom || undefined, to: customTo || undefined };
-    return { from: undefined, to: undefined };
-  }, [periodKey, customFrom, customTo]);
-
-  const rangeQuery = useMemo(() => {
-    const params = new URLSearchParams();
-    if (range.from) params.set('from', range.from);
-    if (range.to) params.set('to', range.to);
-    return params;
-  }, [range]);
-
-  const { data: investors, isLoading: investorsLoading } = useSWR<Investor[]>('/investors', fetcher);
-  const { data: pnl, isLoading: pnlLoading } = useSWR<InvestorPnlCalculation>(
-    `/investors/pnl-calculation${rangeQuery.toString() ? `?${rangeQuery}` : ''}`,
-    fetcher,
+  const list = useMemo(
+    () => (all ?? []).filter((i) => (view === 'ALL' ? true : view === 'ACTIVE' ? !i.completed : i.completed)),
+    [all, view],
   );
+  const running = (all ?? []).filter((i) => !i.completed);
+  const sum = (rows: Investor[], pick: (i: Investor) => number) => rows.reduce((t, i) => t + pick(i), 0);
+  const banks = running.filter((i) => i.kind === 'BANK');
+  const people = running.filter((i) => i.kind === 'INVESTOR');
+  const overdueEmis = sum(banks, (i) => i.summary.emi?.overdue ?? 0);
 
-  const periodLabel = PERIODS.find((p) => p.key === periodKey)?.label ?? '';
-  const active = (investors ?? []).filter((i) => i.status === 'ACTIVE');
-  const inactive = (investors ?? []).filter((i) => i.status !== 'ACTIVE');
-  const shareOf = (id: string) => pnl?.investors.find((x) => x.id === id);
-  const totalInvested = active.reduce((t, i) => t + i.totalInvested, 0);
-  const isLoss = (pnl?.companyNetProfit ?? 0) < 0;
-  const totalToPay = active.reduce((t, i) => t + Math.max(0, shareOf(i.id)?.balanceToDistribute ?? 0), 0);
-
-  async function downloadReport() {
-    setDownloadingReport(true);
+  async function downloadStatement(inv: Investor) {
     try {
-      const params = new URLSearchParams(rangeQuery);
-      params.set('periodLabel', periodLabel);
-      await downloadPdf(`/investors/pnl-pdf?${params}`, `Profit_Report_${periodKey}_${today()}.pdf`);
-      toast.success('Profit report downloaded');
-    } catch {
-      toast.error('Failed to download the profit report');
-    } finally {
-      setDownloadingReport(false);
-    }
-  }
-
-  async function downloadStatement(investor: Investor) {
-    try {
-      await downloadPdf(`/investors/${investor.id}/statement-pdf`, `Investor_Statement_${investor.name.replace(/\s+/g, '_')}.pdf`);
+      await downloadPdf(`/investors/${inv.id}/statement-pdf`, `Statement_${inv.name.replace(/\s+/g, '_')}.pdf`);
       toast.success('Statement downloaded');
     } catch {
       toast.error('Failed to download the statement');
     }
   }
 
-  async function confirmRemove() {
-    if (!removeInvestor) return;
+  async function doRemove() {
+    if (!remove) return;
     try {
-      const res = await api.delete<{ message?: string }>(`/investors/${removeInvestor.id}`);
-      toast.success(res?.message || 'Investor removed');
-      setRemoveInvestor(null);
-      refreshAll();
+      await api.delete(`/investors/${remove.id}`);
+      toast.success('Deleted');
+      refreshInvestorData();
     } catch {
-      // error toast handled by api
+      // the API helper shows why
     }
+    setRemove(null);
   }
 
-  const rowMenu = (investor: Investor) => (
-    <ActionsMenu
-      items={[
-        { label: 'View History', onClick: () => setHistoryInvestor(investor) },
-        { label: 'Download Statement', onClick: () => downloadStatement(investor) },
-        { label: 'Edit Details', onClick: () => setFormInvestor(investor) },
-        { label: 'Remove', danger: true, onClick: () => setRemoveInvestor(investor) },
-      ]}
-    />
-  );
+  async function doReopen() {
+    if (!reopen) return;
+    try {
+      await api.post(`/investors/${reopen.id}/reopen`);
+      toast.success(`${reopen.name} is active again`);
+      refreshInvestorData();
+    } catch {
+      // the API helper shows why
+    }
+    setReopen(null);
+  }
 
   return (
     <RoleGate minRole="SUPERADMIN">
@@ -144,191 +108,205 @@ export default function InvestorsPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-brand-900">Investors</h1>
-            <p className="text-sm text-brand-500 mt-1">Who invested, their share of the profit, and what is still to pay them.</p>
+            <p className="text-sm text-brand-500 mt-1">Money taken from investors and banks: principal, interest and what is still to repay.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-secondary" onClick={downloadReport} disabled={downloadingReport}>
-              {downloadingReport ? 'Preparing...' : 'Download Profit Report'}
-            </button>
-            <button className="btn-primary" onClick={() => setFormInvestor('new')}>
-              + Add Investor
+            <Link href="/reports#investors" className="btn-secondary">
+              Investors Report
+            </Link>
+            <button className="btn-primary" onClick={() => setForm('new')}>
+              + Add Investor / Bank
             </button>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-brand-800">Show profit for:</span>
-          {PERIODS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              aria-pressed={periodKey === p.key}
-              onClick={() => setPeriodKey(p.key)}
-              className={`rounded-full border px-3 py-1 text-sm font-medium ${
-                periodKey === p.key ? 'border-brand-700 bg-brand-700 text-white' : 'border-brand-100 bg-white text-brand-700 hover:bg-brand-50'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-          {periodKey === 'custom' && (
-            <span className="flex flex-wrap items-center gap-2">
-              <input type="date" aria-label="From date" className="input !py-1 w-auto" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
-              <span className="text-sm text-brand-500">to</span>
-              <input type="date" aria-label="To date" className="input !py-1 w-auto" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
-            </span>
-          )}
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <StatCard
-            label="Money In"
+            label="Total Received"
             accent="success"
-            value={pnl ? formatCurrency(pnl.revenue.total) : '-'}
-            sub={pnl ? `Customers ${formatCurrency(pnl.revenue.retail)} + Party ${formatCurrency(pnl.revenue.wholesale)}` : undefined}
+            value={all ? formatCurrency(sum(running, (i) => i.summary.principalReceived)) : '-'}
+            sub={`Banks ${formatCurrency(sum(banks, (i) => i.summary.principalReceived))} + Investors ${formatCurrency(sum(people, (i) => i.summary.principalReceived))}`}
           />
           <StatCard
-            label="Money Out"
+            label="Principal Left"
             accent="warning"
-            value={pnl ? formatCurrency(pnl.costs.total) : '-'}
-            sub={pnl ? `Suppliers ${formatCurrency(pnl.costs.materials)} + Workers ${formatCurrency(pnl.costs.labour)} + Expenses ${formatCurrency(pnl.costs.expenses)}` : undefined}
+            value={all ? formatCurrency(sum(running, (i) => i.summary.principalLeft)) : '-'}
+            sub={`Repaid so far ${formatCurrency(sum(running, (i) => i.summary.principalRepaid))}`}
           />
           <StatCard
-            label={isLoss ? 'Loss' : 'Profit'}
-            accent={isLoss ? 'warning' : 'success'}
-            value={pnl ? formatCurrency(pnl.companyNetProfit) : '-'}
-            sub="Money In minus Money Out"
+            label="Investor Interest Due"
+            value={all ? formatCurrency(sum(people, (i) => Math.max(0, i.summary.interestLeft))) : '-'}
+            sub={`${formatCurrency(sum(people, (i) => i.summary.monthlyPayment))} builds up each month`}
           />
           <StatCard
-            label="Investors' Money"
-            value={investors ? formatCurrency(totalInvested) : '-'}
-            sub={`${active.length} active investor${active.length === 1 ? '' : 's'}`}
+            label="Bank EMIs per Month"
+            value={all ? formatCurrency(sum(banks, (i) => (i.summary.principalLeft > 0 ? i.summary.emi?.amount ?? 0 : 0))) : '-'}
+            sub={overdueEmis > 0 ? `${overdueEmis} EMI${overdueEmis === 1 ? '' : 's'} overdue` : `${banks.length} bank loan${banks.length === 1 ? '' : 's'} running`}
+            accent={overdueEmis > 0 ? 'warning' : undefined}
           />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-2">
+            {VIEWS.map((v) => {
+              const count = (all ?? []).filter((i) => (v.key === 'ALL' ? true : v.key === 'ACTIVE' ? !i.completed : i.completed)).length;
+              return (
+                <button
+                  key={v.key}
+                  type="button"
+                  aria-pressed={view === v.key}
+                  onClick={() => setView(v.key)}
+                  className={`rounded-full border px-3 py-1 text-sm font-medium ${
+                    view === v.key ? 'border-brand-700 bg-brand-700 text-white' : 'border-brand-100 bg-white text-brand-700 hover:bg-brand-50'
+                  }`}
+                >
+                  {v.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-brand-500">Payments made here also show on the Payments page.</p>
         </div>
 
         <div className="card overflow-x-auto">
           <table className="table-shell">
             <thead>
               <tr>
-                <th>Investor</th>
-                <th className="!text-right">Invested</th>
-                <th className="!text-center">Share</th>
-                <th className="!text-right">Profit Share</th>
-                <th className="!text-right">Paid</th>
-                <th className="!text-right">To Pay</th>
+                <th>Investor / Bank</th>
+                <th className="!text-right">Received</th>
+                <th className="!text-right">Principal Repaid</th>
+                <th className="!text-right">Principal Left</th>
+                <th className="!text-right">Interest Paid</th>
+                <th className="!text-right">Interest</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              {(investorsLoading || pnlLoading) && !investors && (
+              {isLoading && !all && (
                 <tr>
                   <td colSpan={7} className="py-6">
                     <InlineLoader label="Loading investors..." />
                   </td>
                 </tr>
               )}
-              {investors && active.length === 0 && (
+              {all && list.length === 0 && (
                 <tr>
                   <td colSpan={7} className="text-center text-brand-400 py-8">
-                    No active investors yet. Click &quot;+ Add Investor&quot; to begin.
+                    {view === 'COMPLETED' ? 'Nothing settled yet.' : 'No investors or bank finance yet. Click "+ Add Investor / Bank" to begin.'}
                   </td>
                 </tr>
               )}
-              {active.map((inv) => {
-                const share = shareOf(inv.id);
-                const toPay = Math.max(0, share?.balanceToDistribute ?? 0);
+              {list.map((inv) => {
+                const s = inv.summary;
+                const bank = inv.kind === 'BANK';
                 return (
-                  <tr key={inv.id}>
+                  <tr key={inv.id} className={inv.completed ? 'opacity-75' : undefined}>
                     <td>
-                      <p className="font-semibold text-brand-900">{inv.name}</p>
-                      {inv.phone && <p className="text-xs text-brand-500">{inv.phone}</p>}
+                      <p className="font-semibold text-brand-900 flex flex-wrap items-center gap-1.5">
+                        {inv.name}
+                        {bank && <Chip color="blue" label="Bank Finance" />}
+                        {inv.completed && <Chip color="green" label={inv.settledAt ? `Settled ${formatDate(inv.settledAt)}` : 'Closed'} />}
+                      </p>
+                      <p className="text-xs text-brand-500">
+                        {terms(inv)}
+                        {inv.phone ? ` · ${inv.phone}` : ''}
+                      </p>
                     </td>
-                    <td className="text-right whitespace-nowrap">{formatCurrency(inv.totalInvested)}</td>
-                    <td className="text-center whitespace-nowrap">
-                      <p className="font-semibold">{inv.effectiveSharePercentage ?? 0}%</p>
-                      <p className="text-xs text-brand-500">{inv.isDynamicShare ? 'By investment' : 'Fixed'}</p>
+                    <td className="text-right whitespace-nowrap">{formatCurrency(s.principalReceived)}</td>
+                    <td className="text-right whitespace-nowrap">{formatCurrency(s.principalRepaid)}</td>
+                    <td className={`text-right whitespace-nowrap font-bold ${s.principalLeft > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {formatCurrency(s.principalLeft)}
                     </td>
-                    <td className={`text-right whitespace-nowrap font-semibold ${(share?.allocatedProfit ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                      {share ? formatCurrency(share.allocatedProfit) : '-'}
+                    <td className="text-right whitespace-nowrap">{formatCurrency(s.interestPaid)}</td>
+                    <td className="text-right whitespace-nowrap">
+                      {bank ? (
+                        <>
+                          <p className="font-semibold">
+                            {s.emi?.paid ?? 0}
+                            {s.emi?.tenure ? ` / ${s.emi.tenure}` : ''} EMIs paid
+                          </p>
+                          {s.emi?.overdue ? (
+                            <p className="text-xs font-semibold text-red-700">{s.emi.overdue} overdue</p>
+                          ) : s.emi?.nextDate && !inv.completed ? (
+                            <p className="text-xs text-brand-500">Next {formatDate(s.emi.nextDate)}</p>
+                          ) : null}
+                          {s.interestLeft > 0 && !inv.completed && <p className="text-xs text-brand-500">{formatCurrency(s.interestLeft)} interest to come</p>}
+                        </>
+                      ) : inv.completed ? (
+                        <span className="text-brand-500">-</span>
+                      ) : (
+                        <>
+                          <p className={`font-semibold ${s.interestLeft > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                            {s.interestLeft < 0 ? `${formatCurrency(-s.interestLeft)} paid ahead` : `${formatCurrency(s.interestLeft)} due`}
+                          </p>
+                          <p className="text-xs text-brand-500">{formatCurrency(s.monthlyPayment)} / month</p>
+                        </>
+                      )}
                     </td>
-                    <td className="text-right whitespace-nowrap">{share ? formatCurrency(share.payoutsInPeriod) : '-'}</td>
-                    <td className={`text-right whitespace-nowrap font-bold ${toPay > 0 ? 'text-amber-700' : 'text-brand-500'}`}>{formatCurrency(toPay)}</td>
                     <td className="text-right whitespace-nowrap">
                       <span className="inline-flex items-center justify-end gap-1.5">
-                        <button className="btn-secondary text-xs" onClick={() => setMoneyTarget({ kind: 'add', investor: inv })}>
-                          + Add Money
-                        </button>
-                        <button className="btn-primary text-xs" onClick={() => setMoneyTarget({ kind: 'pay', investor: inv, share })}>
-                          Pay
-                        </button>
-                        {rowMenu(inv)}
+                        {!inv.completed && s.canSettle && (
+                          <button className="btn-primary text-xs" onClick={() => setSettle(inv)}>
+                            Mark as Settled
+                          </button>
+                        )}
+                        {!inv.completed && !s.canSettle && (
+                          <>
+                            <button className="btn-secondary text-xs" onClick={() => setPay({ investorId: inv.id, type: bank ? 'EMI' : 'INTEREST' })}>
+                              {bank ? 'Pay EMI' : 'Pay Interest'}
+                            </button>
+                            <button className="btn-primary text-xs" onClick={() => setPay({ investorId: inv.id, type: 'PRINCIPAL' })}>
+                              {bank ? 'Prepay' : 'Repay Principal'}
+                            </button>
+                          </>
+                        )}
+                        <ActionsMenu
+                          items={[
+                            { label: 'View History', onClick: () => setHistory(inv) },
+                            { label: 'Record Other Payment', hidden: inv.completed, onClick: () => setPay({ investorId: inv.id }) },
+                            { label: bank ? 'Add Loan Amount Received' : 'Add Money Received', hidden: inv.completed, onClick: () => setPay({ investorId: inv.id, type: 'INVESTMENT' }) },
+                            { label: 'Download Statement', onClick: () => downloadStatement(inv) },
+                            { label: 'Edit Details', onClick: () => setForm(inv) },
+                            { label: 'Reopen', hidden: !inv.completed, onClick: () => setReopen(inv) },
+                            { label: 'Delete', danger: true, hidden: (inv.transactionsCount ?? 0) > 0, onClick: () => setRemove(inv) },
+                          ]}
+                        />
                       </span>
                     </td>
                   </tr>
                 );
               })}
-              {active.length > 0 && pnl && (
-                <tr className="bg-brand-50/60 font-semibold">
-                  <td>Total</td>
-                  <td className="text-right whitespace-nowrap">{formatCurrency(totalInvested)}</td>
-                  <td></td>
-                  <td className={`text-right whitespace-nowrap ${pnl.totalAllocatedProfit < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(pnl.totalAllocatedProfit)}</td>
-                  <td className="text-right whitespace-nowrap">{formatCurrency(pnl.totalPayoutsInPeriod)}</td>
-                  <td className="text-right whitespace-nowrap">{formatCurrency(totalToPay)}</td>
-                  <td></td>
-                </tr>
-              )}
-              {showInactive &&
-                inactive.map((inv) => (
-                  <tr key={inv.id} className="opacity-70">
-                    <td>
-                      <p className="font-semibold text-brand-900">{inv.name}</p>
-                      {inv.phone && <p className="text-xs text-brand-500">{inv.phone}</p>}
-                    </td>
-                    <td className="text-right whitespace-nowrap">{formatCurrency(inv.totalInvested)}</td>
-                    <td colSpan={4} className="text-center">
-                      <Chip color="gray" label="Inactive: gets no profit share" />
-                    </td>
-                    <td className="text-right whitespace-nowrap">{rowMenu(inv)}</td>
-                  </tr>
-                ))}
             </tbody>
           </table>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-brand-600">
-          <p>
-            Profit Share, Paid and To Pay are for <strong>{periodLabel}</strong>.
-            {pnl && !isLoss && <> Company keeps {formatCurrency(pnl.retainedCompanyProfit)} of the profit.</>}
-            {isLoss && <> This period is a loss, so there is nothing to pay.</>}
-          </p>
-          {inactive.length > 0 && (
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-              Show inactive ({inactive.length})
-            </label>
-          )}
-        </div>
+        <p className="text-xs text-brand-500">
+          Investor interest is worked out each day on the principal left (30 days = 1 month), so repaying principal lowers it from that date. Each bank EMI first
+          pays that month&apos;s interest, and the rest reduces the principal.
+        </p>
 
-        {formInvestor && <InvestorForm investor={formInvestor === 'new' ? null : formInvestor} onClose={() => setFormInvestor(null)} />}
-        {historyInvestor && (
-          <HistoryModal
-            investor={historyInvestor}
-            onClose={() => setHistoryInvestor(null)}
-            onDownload={() => downloadStatement(historyInvestor)}
-            onEdit={(tx) => setMoneyTarget({ kind: 'edit', investor: historyInvestor, tx })}
+        {form && <InvestorForm investor={form === 'new' ? null : form} onClose={() => setForm(null)} />}
+        {history && <HistoryModal investorId={history.id} onClose={() => setHistory(null)} onEdit={(entry) => setPay({ investorId: history.id, entry })} onStatement={() => downloadStatement(history)} />}
+        {/* After History, so an entry being edited opens on top of it. */}
+        {pay && <InvestorPaymentForm investorId={pay.investorId} defaultType={pay.type} entry={pay.entry} onClose={() => setPay(null)} />}
+        {settle && <SettleDialog investor={settle} onClose={() => setSettle(null)} />}
+        {reopen && (
+          <ConfirmDialog
+            title="Reopen"
+            message={`Make ${reopen.name} active again? Use this to add or correct entries.`}
+            confirmLabel="Reopen"
+            onConfirm={doReopen}
+            onCancel={() => setReopen(null)}
           />
         )}
-        {/* After History, so editing an entry opens on top of it. */}
-        {moneyTarget && <MoneyForm target={moneyTarget} range={range} onClose={() => setMoneyTarget(null)} />}
-        {removeInvestor && (
+        {remove && (
           <ConfirmDialog
-            title="Remove Investor"
-            message={`Remove ${removeInvestor.name}? If they have money entries, they become Inactive and their history is kept.`}
-            confirmLabel="Remove"
+            title="Delete"
+            message={`Delete ${remove.name}? It has no payment entries.`}
+            confirmLabel="Delete"
             danger
-            onConfirm={confirmRemove}
-            onCancel={() => setRemoveInvestor(null)}
+            onConfirm={doRemove}
+            onCancel={() => setRemove(null)}
           />
         )}
       </div>
@@ -336,91 +314,144 @@ export default function InvestorsPage() {
   );
 }
 
-function ModeSelect({ value, onChange, id }: { value: string; onChange: (v: string) => void; id?: string }) {
-  const known = PAYMENT_MODES.some((m) => m.value === value);
-  return (
-    <select id={id} className="input w-full" value={value} onChange={(e) => onChange(e.target.value)}>
-      {!known && value && <option value={value}>{value}</option>}
-      {PAYMENT_MODES.map((m) => (
-        <option key={m.value} value={m.value}>
-          {m.label}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-function InvestorForm({ investor, onClose }: { investor: Investor | null; onClose: () => void }) {
-  const isEdit = Boolean(investor);
-  const [name, setName] = useState(investor?.name ?? '');
-  const [phone, setPhone] = useState(investor?.phone ?? '');
-  const [joinedDate, setJoinedDate] = useState(investor?.joinedDate ? investor.joinedDate.slice(0, 10) : today());
-  const [fixedShare, setFixedShare] = useState(investor?.sharePercentage != null);
-  const [sharePercentage, setSharePercentage] = useState(investor?.sharePercentage != null ? String(investor.sharePercentage) : '');
-  const [amount, setAmount] = useState('');
-  const [mode, setMode] = useState('UPI-HDFC');
-  const [reference, setReference] = useState('');
-  const [email, setEmail] = useState(investor?.email ?? '');
-  const [panNumber, setPanNumber] = useState(investor?.panNumber ?? '');
-  const [bankDetails, setBankDetails] = useState(investor?.bankDetails ?? '');
-  const [address, setAddress] = useState(investor?.address ?? '');
-  const [notes, setNotes] = useState(investor?.notes ?? '');
-  const [status, setStatus] = useState<'ACTIVE' | 'INACTIVE'>(investor?.status ?? 'ACTIVE');
+function SettleDialog({ investor, onClose }: { investor: Investor; onClose: () => void }) {
+  const [date, setDate] = useState(today());
   const [saving, setSaving] = useState(false);
+  const unpaid = investor.kind === 'INVESTOR' ? Math.max(0, investor.summary.interestLeft) : 0;
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) {
-      toast.error('Enter the investor name');
-      return;
-    }
-    if (fixedShare && !(Number(sharePercentage) > 0)) {
-      toast.error('Enter the fixed share %');
-      return;
-    }
+  async function submit() {
     setSaving(true);
     try {
-      const payload: Record<string, unknown> = {
-        name: name.trim(),
-        phone: phone.trim() || undefined,
-        email: email.trim() || undefined,
-        panNumber: panNumber.trim() || undefined,
-        bankDetails: bankDetails.trim() || undefined,
-        address: address.trim() || undefined,
-        notes: notes.trim() || undefined,
-        joinedDate,
-        status,
-        // Editing back to "By investment" has to clear a saved fixed share.
-        sharePercentage: fixedShare ? Number(sharePercentage) : isEdit ? null : undefined,
-      };
-      if (isEdit && investor) {
-        await api.patch(`/investors/${investor.id}`, payload);
-        toast.success('Investor updated');
-      } else {
-        if (Number(amount) > 0) {
-          payload.initialInvestment = Number(amount);
-          payload.initialPaymentMode = mode;
-          payload.initialReference = reference.trim() || undefined;
-        }
-        await api.post('/investors', payload);
-        toast.success('Investor added');
-      }
-      refreshAll();
+      await api.post(`/investors/${investor.id}/settle`, { date });
+      toast.success(`${investor.name} marked as settled`);
+      refreshInvestorData();
       onClose();
     } catch {
-      // toast shown by apiFetch
+      // the API helper shows why
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Modal title={isEdit ? `Edit ${investor?.name}` : 'Add Investor'} onClose={onClose}>
+    <Modal title={`Settle ${investor.name}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <p>The full principal of {formatCurrency(investor.summary.principalReceived)} is repaid. Settling moves this to Completed and keeps all its history.</p>
+        {unpaid > 0 && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-800">
+            Interest of <strong>{formatCurrency(unpaid)}</strong> is still unpaid. Record it with &quot;Pay Interest&quot; first if you are paying it.
+          </p>
+        )}
+        <div>
+          <label className="label" htmlFor="settle-date">Settled on</label>
+          <input id="settle-date" type="date" className="input w-full" value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={saving} onClick={submit}>
+            {saving ? 'Saving...' : 'Mark as Settled'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function InvestorForm({ investor, onClose }: { investor: Investor | null; onClose: () => void }) {
+  const isEdit = Boolean(investor);
+  const { data: modes } = useSWR<{ id: string; name: string }[]>('/expense-config/payment-modes', fetcher);
+  const [kind, setKind] = useState<InvestmentKind>(investor?.kind ?? 'INVESTOR');
+  const [name, setName] = useState(investor?.name ?? '');
+  const [phone, setPhone] = useState(investor?.phone ?? '');
+  const [joinedDate, setJoinedDate] = useState(investor?.joinedDate ? investor.joinedDate.slice(0, 10) : today());
+  const [amount, setAmount] = useState('');
+  const [mode, setMode] = useState('');
+  const [reference, setReference] = useState('');
+  const [monthlyRate, setMonthlyRate] = useState(investor?.monthlyRate != null ? String(investor.monthlyRate) : '');
+  const [annualRate, setAnnualRate] = useState(investor?.annualRate != null ? String(investor.annualRate) : '');
+  const [tenure, setTenure] = useState(investor?.tenureMonths != null ? String(investor.tenureMonths) : '');
+  const [emi, setEmi] = useState(investor?.emiAmount != null ? String(investor.emiAmount) : '');
+  const [emiStart, setEmiStart] = useState(investor?.emiStartDate ? investor.emiStartDate.slice(0, 10) : '');
+  const [email, setEmail] = useState(investor?.email ?? '');
+  const [panNumber, setPanNumber] = useState(investor?.panNumber ?? '');
+  const [bankDetails, setBankDetails] = useState(investor?.bankDetails ?? '');
+  const [address, setAddress] = useState(investor?.address ?? '');
+  const [notes, setNotes] = useState(investor?.notes ?? '');
+  const [saving, setSaving] = useState(false);
+  const bank = kind === 'BANK';
+
+  const loanAmount = isEdit ? investor!.summary.principalReceived : Number(amount);
+  const autoEmi = emiFor(loanAmount, Number(annualRate), Number(tenure));
+  const modeValue = mode || modes?.find((m) => m.name.toUpperCase() === 'UPI-HDFC')?.name || modes?.[0]?.name || '';
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return toast.error(bank ? 'Enter the bank name' : 'Enter the investor name');
+    if (bank && (annualRate === '' || !(Number(tenure) > 0))) return toast.error('Enter the interest % per year and the number of EMIs');
+    if (!bank && monthlyRate === '') return toast.error('Enter the interest % per month (0 if none)');
+    setSaving(true);
+    const payload: Record<string, unknown> = {
+      kind,
+      name: name.trim(),
+      phone: phone.trim() || undefined,
+      email: email.trim() || undefined,
+      panNumber: panNumber.trim() || undefined,
+      bankDetails: bankDetails.trim() || undefined,
+      address: address.trim() || undefined,
+      notes: notes.trim() || undefined,
+      joinedDate,
+      ...(bank
+        ? {
+            annualRate: Number(annualRate),
+            tenureMonths: Number(tenure),
+            emiAmount: emi ? Number(emi) : isEdit ? null : undefined,
+            emiStartDate: emiStart || nextMonth(joinedDate),
+          }
+        : { monthlyRate: Number(monthlyRate) }),
+    };
+    try {
+      if (isEdit && investor) {
+        await api.patch(`/investors/${investor.id}`, payload);
+        toast.success('Saved');
+      } else {
+        if (Number(amount) > 0) {
+          payload.initialInvestment = Number(amount);
+          payload.initialPaymentMode = modeValue || undefined;
+          payload.initialReference = reference.trim() || undefined;
+        }
+        await api.post('/investors', payload);
+        toast.success(bank ? 'Bank finance added' : 'Investor added');
+      }
+      refreshInvestorData();
+      onClose();
+    } catch {
+      // the API helper shows why
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={isEdit ? `Edit ${investor?.name}` : 'Add Investor / Bank'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
+        {!isEdit && (
+          <div className="grid grid-cols-2 gap-2">
+            {(['INVESTOR', 'BANK'] as const).map((k) => (
+              <label key={k} className={`flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer ${kind === k ? 'border-brand-600 bg-brand-50' : 'border-brand-100'}`}>
+                <input type="radio" name="kind" className="mt-0.5" checked={kind === k} onChange={() => setKind(k)} />
+                <span className="text-sm">
+                  <strong className="block text-brand-900">{k === 'BANK' ? 'Bank Finance' : 'Normal Investor'}</strong>
+                  <span className="text-xs text-brand-500">{k === 'BANK' ? 'Loan repaid by fixed EMI' : 'Interest % per month on the balance'}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="label" htmlFor="inv-name">Name *</label>
-            <input id="inv-name" className="input w-full" required value={name} onChange={(e) => setName(e.target.value)} />
+            <label className="label" htmlFor="inv-name">{bank ? 'Bank name *' : 'Investor name *'}</label>
+            <input id="inv-name" className="input w-full" required value={name} onChange={(e) => setName(e.target.value)} placeholder={bank ? 'e.g. HDFC Bank business loan' : ''} />
           </div>
           <div>
             <label className="label" htmlFor="inv-phone">Phone</label>
@@ -429,70 +460,80 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
         </div>
 
         {!isEdit && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="label" htmlFor="inv-amount">Money Invested (₹)</label>
+              <label className="label" htmlFor="inv-amount">{bank ? 'Loan amount (₹)' : 'Principal received (₹)'}</label>
               <input id="inv-amount" type="number" step="0.01" min="0" className="input w-full" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div>
-              <label className="label" htmlFor="inv-mode">Paid By</label>
-              <ModeSelect id="inv-mode" value={mode} onChange={setMode} />
+              <label className="label" htmlFor="inv-date">Received on</label>
+              <input id="inv-date" type="date" className="input w-full" value={joinedDate} onChange={(e) => setJoinedDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="label" htmlFor="inv-mode">Received in</label>
+              <select id="inv-mode" className="input w-full" value={modeValue} onChange={(e) => setMode(e.target.value)}>
+                {(modes ?? []).map((m) => (
+                  <option key={m.id} value={m.name}>{m.name}</option>
+                ))}
+              </select>
             </div>
           </div>
         )}
 
-        <div>
-          <p className="label">Profit Share</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className={`flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer ${!fixedShare ? 'border-brand-600 bg-brand-50' : 'border-brand-100'}`}>
-              <input type="radio" name="share" className="mt-0.5" checked={!fixedShare} onChange={() => setFixedShare(false)} />
-              <span className="text-sm">
-                <strong className="block text-brand-900">By investment</strong>
-                <span className="text-xs text-brand-500">Worked out from their part of the investors&apos; money</span>
-              </span>
-            </label>
-            <label className={`flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer ${fixedShare ? 'border-brand-600 bg-brand-50' : 'border-brand-100'}`}>
-              <input type="radio" name="share" className="mt-0.5" checked={fixedShare} onChange={() => setFixedShare(true)} />
-              <span className="text-sm">
-                <strong className="block text-brand-900">Fixed %</strong>
-                <span className="text-xs text-brand-500">The same % of profit every time</span>
-              </span>
-            </label>
+        {bank ? (
+          <div className="rounded-lg border border-brand-100 p-3 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="label" htmlFor="inv-arate">Interest % per year *</label>
+                <input id="inv-arate" type="number" step="0.001" min="0" max="100" className="input w-full" value={annualRate} onChange={(e) => setAnnualRate(e.target.value)} placeholder="e.g. 12" />
+              </div>
+              <div>
+                <label className="label" htmlFor="inv-tenure">Number of EMIs *</label>
+                <input id="inv-tenure" type="number" step="1" min="1" max="600" className="input w-full" value={tenure} onChange={(e) => setTenure(e.target.value)} placeholder="e.g. 36" />
+              </div>
+              <div>
+                <label className="label" htmlFor="inv-emistart">First EMI date</label>
+                <input id="inv-emistart" type="date" className="input w-full" value={emiStart || nextMonth(joinedDate)} onChange={(e) => setEmiStart(e.target.value)} />
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="inv-emi">EMI amount (₹)</label>
+              <input
+                id="inv-emi"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input w-full"
+                value={emi}
+                onChange={(e) => setEmi(e.target.value)}
+                placeholder={autoEmi > 0 ? `${autoEmi} (worked out)` : 'Worked out from amount, rate and EMIs'}
+              />
+              <p className="text-xs text-brand-500 mt-1">Leave empty to use the worked-out EMI{autoEmi > 0 ? ` of ${formatCurrency(autoEmi)}` : ''}, or enter the EMI from the bank letter.</p>
+            </div>
           </div>
-          {fixedShare && (
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              max="100"
-              aria-label="Fixed share percent"
-              placeholder="Share %, for example 15"
-              className="input w-full mt-2"
-              value={sharePercentage}
-              onChange={(e) => setSharePercentage(e.target.value)}
-            />
-          )}
-        </div>
+        ) : (
+          <div>
+            <label className="label" htmlFor="inv-mrate">Interest % per month *</label>
+            <input id="inv-mrate" type="number" step="0.001" min="0" max="100" className="input w-full" value={monthlyRate} onChange={(e) => setMonthlyRate(e.target.value)} placeholder="e.g. 2 (use 0 if no interest)" />
+            {Number(amount) > 0 && Number(monthlyRate) > 0 && (
+              <p className="text-xs text-brand-500 mt-1">That is {formatCurrency((Number(amount) * Number(monthlyRate)) / 100)} interest per month on {formatCurrency(Number(amount))}.</p>
+            )}
+          </div>
+        )}
 
         <details className="rounded-lg border border-brand-100">
           <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-brand-700">More details (optional)</summary>
           <div className="px-3 pb-3 pt-1 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="label" htmlFor="inv-date">Joined Date</label>
-                <input id="inv-date" type="date" className="input w-full" value={joinedDate} onChange={(e) => setJoinedDate(e.target.value)} />
-              </div>
-              {isEdit ? (
+              {isEdit && (
                 <div>
-                  <label className="label" htmlFor="inv-status">Status</label>
-                  <select id="inv-status" className="input w-full" value={status} onChange={(e) => setStatus(e.target.value as 'ACTIVE' | 'INACTIVE')}>
-                    <option value="ACTIVE">Active</option>
-                    <option value="INACTIVE">Inactive (no profit share)</option>
-                  </select>
+                  <label className="label" htmlFor="inv-start">Start date</label>
+                  <input id="inv-start" type="date" className="input w-full" value={joinedDate} onChange={(e) => setJoinedDate(e.target.value)} />
                 </div>
-              ) : (
+              )}
+              {!isEdit && (
                 <div>
-                  <label className="label" htmlFor="inv-ref">Payment Ref / UTR</label>
+                  <label className="label" htmlFor="inv-ref">Ref No / UTR</label>
                   <input id="inv-ref" className="input w-full" value={reference} onChange={(e) => setReference(e.target.value)} />
                 </div>
               )}
@@ -501,12 +542,12 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
                 <input id="inv-email" type="email" className="input w-full" value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
               <div>
-                <label className="label" htmlFor="inv-pan">PAN</label>
+                <label className="label" htmlFor="inv-pan">{bank ? 'Loan account no' : 'PAN'}</label>
                 <input id="inv-pan" className="input w-full uppercase" value={panNumber} onChange={(e) => setPanNumber(e.target.value.toUpperCase())} />
               </div>
             </div>
             <div>
-              <label className="label" htmlFor="inv-bank">Bank / UPI Details</label>
+              <label className="label" htmlFor="inv-bank">Bank / UPI details</label>
               <input id="inv-bank" className="input w-full" value={bankDetails} onChange={(e) => setBankDetails(e.target.value)} />
             </div>
             <div>
@@ -523,99 +564,7 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn-primary" disabled={saving}>
-            {saving ? 'Saving...' : isEdit ? 'Save' : 'Add Investor'}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function MoneyForm({ target, range, onClose }: { target: MoneyTarget; range: { from?: string; to?: string }; onClose: () => void }) {
-  const editing = target.kind === 'edit' ? target.tx : null;
-  const isPay = target.kind === 'pay' || editing?.type === 'PAYOUT';
-  const share = target.kind === 'pay' ? target.share : undefined;
-  const suggested = Math.max(0, share?.balanceToDistribute ?? 0);
-
-  const [amount, setAmount] = useState(editing ? String(editing.amount) : suggested > 0 ? String(suggested) : '');
-  const [date, setDate] = useState(editing ? editing.date.slice(0, 10) : today());
-  const [mode, setMode] = useState(editing?.paymentMode ?? 'UPI-HDFC');
-  const [reference, setReference] = useState(editing?.reference ?? '');
-  const [notes, setNotes] = useState(editing?.notes ?? '');
-  const [saving, setSaving] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!(Number(amount) > 0)) {
-      toast.error('Enter the amount');
-      return;
-    }
-    setSaving(true);
-    const common = { amount: Number(amount), date, paymentMode: mode, reference: reference.trim() || undefined, notes: notes.trim() || undefined };
-    try {
-      if (editing) {
-        await api.patch(`/investors/transactions/${editing.id}`, common);
-        toast.success('Entry updated');
-      } else if (target.kind === 'pay') {
-        await api.post('/investors/distribute-profit', { ...common, investorId: target.investor.id, periodFrom: range.from, periodTo: range.to });
-        toast.success(`${formatCurrency(Number(amount))} paid to ${target.investor.name} recorded`);
-      } else {
-        await api.post(`/investors/${target.investor.id}/transactions`, { ...common, type: 'INVESTMENT' });
-        toast.success(`${formatCurrency(Number(amount))} added for ${target.investor.name}`);
-      }
-      refreshAll();
-      onClose();
-    } catch {
-      // toast shown by apiFetch
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const title = editing ? `Edit Entry: ${target.investor.name}` : isPay ? `Pay ${target.investor.name}` : `Add Money: ${target.investor.name}`;
-
-  return (
-    <Modal title={title} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-3">
-        {!editing && !isPay && <p className="text-sm text-brand-600">Money this investor is putting into the business.</p>}
-        {share && (
-          <div className="rounded-lg border border-brand-100 bg-brand-50/60 p-3 text-sm space-y-1">
-            <div className="flex justify-between"><span>Profit share</span><strong>{formatCurrency(share.allocatedProfit)}</strong></div>
-            <div className="flex justify-between"><span>Already paid</span><strong>{formatCurrency(share.payoutsInPeriod)}</strong></div>
-            <div className="flex justify-between border-t border-brand-200 pt-1"><span>To pay</span><strong>{formatCurrency(suggested)}</strong></div>
-          </div>
-        )}
-        <div>
-          <label className="label" htmlFor="money-amount">Amount (₹) *</label>
-          <input id="money-amount" type="number" step="0.01" min="0.01" required className="input w-full text-base font-bold" value={amount} onChange={(e) => setAmount(e.target.value)} />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label" htmlFor="money-date">Date</label>
-            <input id="money-date" type="date" required className="input w-full" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-          <div>
-            <label className="label" htmlFor="money-mode">Paid By</label>
-            <ModeSelect id="money-mode" value={mode} onChange={setMode} />
-          </div>
-        </div>
-        <details className="rounded-lg border border-brand-100" open={Boolean(editing?.reference || editing?.notes)}>
-          <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-brand-700">Ref No / Notes (optional)</summary>
-          <div className="px-3 pb-3 pt-1 space-y-3">
-            <div>
-              <label className="label" htmlFor="money-ref">Ref No / UTR</label>
-              <input id="money-ref" className="input w-full" value={reference} onChange={(e) => setReference(e.target.value)} />
-            </div>
-            <div>
-              <label className="label" htmlFor="money-notes">Notes</label>
-              <input id="money-notes" className="input w-full" value={notes} onChange={(e) => setNotes(e.target.value)} />
-            </div>
-          </div>
-        </details>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn-primary" disabled={saving}>
-            {saving ? 'Saving...' : editing ? 'Save' : isPay ? 'Record Payment' : 'Add Money'}
+            {saving ? 'Saving...' : isEdit ? 'Save' : bank ? 'Add Bank Finance' : 'Add Investor'}
           </button>
         </div>
       </form>
@@ -624,47 +573,43 @@ function MoneyForm({ target, range, onClose }: { target: MoneyTarget; range: { f
 }
 
 function HistoryModal({
-  investor,
+  investorId,
   onClose,
-  onDownload,
   onEdit,
+  onStatement,
 }: {
-  investor: Investor;
+  investorId: string;
   onClose: () => void;
-  onDownload: () => void;
-  onEdit: (tx: InvestorTransaction) => void;
+  onEdit: (entry: InvestorTransaction) => void;
+  onStatement: () => void;
 }) {
-  const { data } = useSWR<Investor>(`/investors/${investor.id}`, fetcher, { fallbackData: investor });
-  const inv = data ?? investor;
-  const [deleteTx, setDeleteTx] = useState<InvestorTransaction | null>(null);
-
-  async function confirmDelete() {
-    if (!deleteTx) return;
-    try {
-      await api.delete(`/investors/transactions/${deleteTx.id}`);
-      toast.success('Entry deleted');
-      setDeleteTx(null);
-      refreshAll();
-    } catch {
-      // toast shown by apiFetch
-    }
+  const { data: inv } = useSWR<Investor>(`/investors/${investorId}`, fetcher);
+  if (!inv) {
+    return (
+      <Modal title="History" onClose={onClose} wide>
+        <InlineLoader />
+      </Modal>
+    );
   }
-
+  const s = inv.summary;
   return (
     <Modal title={`${inv.name}: History`} onClose={onClose} wide>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-5 text-sm">
-            <span>Invested <strong className="text-emerald-700">{formatCurrency(inv.totalInvested)}</strong></span>
-            <span>Paid to them <strong className="text-brand-900">{formatCurrency(inv.totalPayouts)}</strong></span>
-            <span className="text-brand-500">Joined {formatDate(inv.joinedDate)}</span>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <span>Received <strong>{formatCurrency(s.principalReceived)}</strong></span>
+            <span>Principal repaid <strong>{formatCurrency(s.principalRepaid)}</strong></span>
+            <span>Principal left <strong className="text-amber-700">{formatCurrency(s.principalLeft)}</strong></span>
+            <span>Interest paid <strong>{formatCurrency(s.interestPaid)}</strong></span>
           </div>
-          <button className="btn-secondary text-sm" onClick={onDownload}>Download Statement</button>
+          <button className="btn-secondary text-sm" onClick={onStatement}>Download Statement</button>
         </div>
-        {(inv.phone || inv.email || inv.panNumber || inv.bankDetails) && (
-          <p className="text-xs text-brand-500">{[inv.phone, inv.email, inv.panNumber && `PAN ${inv.panNumber}`, inv.bankDetails].filter(Boolean).join(' · ')}</p>
-        )}
-        <div className="overflow-x-auto rounded-lg border border-brand-100 max-h-80 overflow-y-auto">
+        <p className="text-xs text-brand-500">
+          {terms(inv)} · started {formatDate(inv.joinedDate)}
+          {inv.completed && inv.settledAt ? ` · settled ${formatDate(inv.settledAt)}` : ''}
+          {inv.completed ? ' · reopen it to change entries' : ''}
+        </p>
+        <div className="overflow-x-auto rounded-lg border border-brand-100 max-h-96 overflow-y-auto">
           <table className="table-shell text-sm">
             <thead>
               <tr>
@@ -686,17 +631,23 @@ function HistoryModal({
                 <tr key={tx.id}>
                   <td className="whitespace-nowrap">{formatDate(tx.date)}</td>
                   <td>
-                    <span className={tx.type === 'INVESTMENT' ? 'font-medium text-emerald-700' : 'font-medium text-blue-700'}>
-                      {tx.type === 'INVESTMENT' ? 'Money invested' : 'Paid to investor'}
-                    </span>
+                    <span className={tx.type === 'INVESTMENT' ? 'font-medium text-emerald-700' : 'font-medium text-blue-700'}>{tx.label}</span>
+                    {tx.split && (
+                      <p className="text-xs text-brand-500">
+                        Interest {formatCurrency(tx.split.interest)} + Principal {formatCurrency(tx.split.principal)}
+                      </p>
+                    )}
                     {tx.notes && <p className="text-xs text-brand-500">{tx.notes}</p>}
                   </td>
                   <td className="text-right whitespace-nowrap font-semibold">{formatCurrency(tx.amount)}</td>
-                  <td className="whitespace-nowrap">{modeLabel(tx.paymentMode)}</td>
+                  <td className="whitespace-nowrap">{tx.paymentMode || '-'}</td>
                   <td>{tx.reference || '-'}</td>
                   <td className="text-right whitespace-nowrap">
-                    <button className="text-xs font-medium text-brand-700 hover:underline mr-3" onClick={() => onEdit(tx)}>Edit</button>
-                    <button className="text-xs font-medium text-red-600 hover:underline" onClick={() => setDeleteTx(tx)}>Delete</button>
+                    {!inv.completed && (
+                      <button className="text-xs font-medium text-brand-700 hover:underline" onClick={() => onEdit(tx)}>
+                        Edit
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -707,16 +658,6 @@ function HistoryModal({
           <button className="btn-secondary" onClick={onClose}>Close</button>
         </div>
       </div>
-      {deleteTx && (
-        <ConfirmDialog
-          title="Delete Entry"
-          message={`Delete this ${formatCurrency(deleteTx.amount)} entry from ${formatDate(deleteTx.date)}?`}
-          confirmLabel="Delete"
-          danger
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleteTx(null)}
-        />
-      )}
     </Modal>
   );
 }

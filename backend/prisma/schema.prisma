@@ -1500,8 +1500,11 @@ model ExpenseAuditLog {
 // ---------------------------------------------------------------------------
 
 enum InvestorTransactionType {
-  INVESTMENT
-  PAYOUT
+  INVESTMENT // money received from the investor or the bank (principal)
+  PAYOUT // old profit-share payouts; counted as interest paid
+  INTEREST // interest paid
+  PRINCIPAL // principal (asal) repaid
+  EMI // bank EMI; split into interest and principal automatically
 }
 
 model Investor {
@@ -1514,8 +1517,16 @@ model Investor {
   bankDetails     String?  @db.Text
   sharePercentage Decimal? @db.Decimal(5, 2)
   expectedRoi     Decimal? @db.Decimal(5, 2)
-  status          String   @default("ACTIVE") // ACTIVE, INACTIVE
+  status          String   @default("ACTIVE") // ACTIVE, SETTLED (INACTIVE = old, shown as closed)
   joinedDate      DateTime @default(now())
+  // INVESTOR = person lending money at a monthly rate; BANK = bank finance repaid by EMI.
+  kind            String    @default("INVESTOR")
+  monthlyRate     Decimal?  @db.Decimal(6, 3) // INVESTOR: interest % per month on the principal left
+  annualRate      Decimal?  @db.Decimal(6, 3) // BANK: interest % per year
+  tenureMonths    Int? // BANK: number of EMIs
+  emiAmount       Decimal?  @db.Decimal(12, 2) // BANK: EMI amount
+  emiStartDate    DateTime? // BANK: date of the first EMI
+  settledAt       DateTime?
   notes           String?  @db.Text
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

@@ -23,7 +23,7 @@ import { CreateInvestorDto } from './dto/create-investor.dto';
 import { UpdateInvestorDto } from './dto/update-investor.dto';
 import { CreateInvestorTransactionDto } from './dto/create-investor-transaction.dto';
 import { UpdateInvestorTransactionDto } from './dto/update-investor-transaction.dto';
-import { DistributeProfitDto } from './dto/distribute-profit.dto';
+import { SettleInvestorDto } from './dto/settle-investor.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.SUPERADMIN)
@@ -53,28 +53,23 @@ export class InvestorsController {
     return this.service.getLiveSensex();
   }
 
-  @Get('pnl-calculation')
-  calculatePnl(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.calculatePnl({ from, to });
+  // Investors & Finance report (shown on the Reports page). Payments in the period, balances as of today.
+  @Get('report')
+  report(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.report({ from, to });
   }
 
-  @Get('pnl-pdf')
+  @Get('report-pdf')
   @Header('Content-Type', 'application/pdf')
-  async downloadPnlPdf(
+  async downloadReportPdf(
     @Query('from') from: string | undefined,
     @Query('to') to: string | undefined,
     @Query('periodLabel') periodLabel: string | undefined,
     @Res() res: Response,
   ) {
-    const pdf = await this.service.generatePnlPdf({ from, to, periodLabel });
-    const filename = `company-pnl-report-${from || 'all'}-to-${to || 'now'}.pdf`;
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    const pdf = await this.service.generateReportPdf({ from, to, periodLabel });
+    res.setHeader('Content-Disposition', `attachment; filename="investors-finance-${from || 'all'}-to-${to || 'now'}.pdf"`);
     res.end(pdf);
-  }
-
-  @Post('distribute-profit')
-  distributeProfit(@Body() dto: DistributeProfitDto, @CurrentUser() user: AuthUser) {
-    return this.service.distributeProfit(dto, user.userId, user.email);
   }
 
   @Get(':id')
@@ -90,6 +85,16 @@ export class InvestorsController {
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.service.remove(id, user.userId, user.email);
+  }
+
+  @Post(':id/settle')
+  settle(@Param('id') id: string, @Body() dto: SettleInvestorDto, @CurrentUser() user: AuthUser) {
+    return this.service.settle(id, dto.date, user.userId, user.email);
+  }
+
+  @Post(':id/reopen')
+  reopen(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.service.reopen(id, user.userId, user.email);
   }
 
   @Post(':id/transactions')

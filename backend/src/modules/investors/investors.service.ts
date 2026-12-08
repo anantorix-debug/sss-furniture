@@ -5,13 +5,26 @@ import { AuditService } from '../audit/audit.service';
 import { PdfService } from '../pdf/pdf.service';
 import { CreateInvestorDto } from './dto/create-investor.dto';
 import { UpdateInvestorDto } from './dto/update-investor.dto';
-import { CreateInvestorTransactionDto, InvestorTransactionTypeDto } from './dto/create-investor-transaction.dto';
+import { CreateInvestorTransactionDto } from './dto/create-investor-transaction.dto';
 import { UpdateInvestorTransactionDto } from './dto/update-investor-transaction.dto';
-import { DistributeProfitDto } from './dto/distribute-profit.dto';
 import { escapeHtml, renderGeneratedFooter, renderReportHeader, REPORT_PDF_STYLES } from '../../common/utils/pdf-report.util';
+import {
+  addMonths,
+  ALLOWED_TYPES,
+  emiFor,
+  entryLabel,
+  round,
+  summarize,
+  type EntryType,
+  type FinanceEntry,
+  type FinanceTerms,
+  type InvestmentKind,
+} from './finance';
 
-const round = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => Number(v ?? 0);
+const decimalOrNull = (v: number | null | undefined) => (v === undefined ? undefined : v == null ? null : new Prisma.Decimal(v));
+const rupees = (n: number) => `₹${round(n).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : '');
 
 function dateRange(from?: string, to?: string) {
   if (!from && !to) return undefined;
@@ -19,6 +32,28 @@ function dateRange(from?: string, to?: string) {
     gte: from ? new Date(`${from}T00:00:00.000Z`) : undefined,
     lte: to ? new Date(`${to}T23:59:59.999Z`) : undefined,
   };
+}
+const inRange = (d: Date, range?: { gte?: Date; lte?: Date }) => !range || ((!range.gte || d >= range.gte) && (!range.lte || d <= range.lte));
+
+type InvestorRow = Prisma.InvestorGetPayload<{ include: { transactions: true } }>;
+
+/** Active means still running; SETTLED and the old INACTIVE are both "completed". */
+const isCompleted = (status: string) => status !== 'ACTIVE';
+
+function termsOf(inv: InvestorRow | Prisma.InvestorGetPayload<object>): FinanceTerms {
+  return {
+    kind: (inv.kind === 'BANK' ? 'BANK' : 'INVESTOR') as InvestmentKind,
+    monthlyRate: inv.monthlyRate != null ? num(inv.monthlyRate) : null,
+    annualRate: inv.annualRate != null ? num(inv.annualRate) : null,
+    tenureMonths: inv.tenureMonths,
+    emiAmount: inv.emiAmount != null ? num(inv.emiAmount) : null,
+    emiStartDate: inv.emiStartDate,
+    settledAt: inv.settledAt,
+  };
+}
+
+function entriesOf(txs: { id: string; type: string; date: Date; amount: Prisma.Decimal | number; createdAt: Date }[]): FinanceEntry[] {
+  return txs.map((t) => ({ id: t.id, type: t.type as EntryType, date: t.date, amount: num(t.amount), createdAt: t.createdAt }));
 }
 
 @Injectable()
@@ -29,45 +64,87 @@ export class InvestorsService {
     private readonly pdf: PdfService,
   ) {}
 
+  private withSummary<T extends InvestorRow>(inv: T) {
+    const terms = termsOf(inv);
+    const summary = summarize(terms, entriesOf(inv.transactions));
+    const { transactions, ...rest } = inv;
+    return {
+      ...rest,
+      kind: terms.kind,
+      monthlyRate: terms.monthlyRate,
+      annualRate: terms.annualRate,
+      emiAmount: terms.emiAmount,
+      completed: isCompleted(inv.status),
+      summary,
+      transactions: (transactions as T['transactions']).map((t) => ({
+        ...t,
+        amount: num(t.amount),
+        label: entryLabel(terms.kind, t.type as EntryType),
+        split: summary.splits[t.id] ?? null,
+      })),
+    };
+  }
+
+  private validateTerms(kind: InvestmentKind, dto: Partial<CreateInvestorDto>) {
+    if (kind === 'BANK') {
+      if (dto.annualRate == null) throw new BadRequestException('Enter the bank interest rate (% per year).');
+      if (!dto.tenureMonths) throw new BadRequestException('Enter the number of EMIs (months).');
+    } else if (dto.monthlyRate == null) {
+      throw new BadRequestException('Enter the interest rate (% per month). Use 0 if there is no interest.');
+    }
+  }
+
   // ---------------------------------------------------------------------------
-  // Investors CRUD
+  // Investments
   // ---------------------------------------------------------------------------
 
   async create(dto: CreateInvestorDto, userId: string, userEmail?: string) {
-    const { initialInvestment, initialPaymentMode, initialReference, joinedDate, ...rest } = dto;
+    const kind: InvestmentKind = dto.kind === 'BANK' ? 'BANK' : 'INVESTOR';
+    this.validateTerms(kind, dto);
+    const { initialInvestment, initialPaymentMode, initialReference, joinedDate } = dto;
+    const start = joinedDate ? new Date(joinedDate) : new Date();
+
+    let emiAmount = dto.emiAmount ?? null;
+    let emiStartDate = dto.emiStartDate ? new Date(dto.emiStartDate) : null;
+    if (kind === 'BANK') {
+      if (!emiAmount && initialInvestment) emiAmount = emiFor(initialInvestment, dto.annualRate ?? 0, dto.tenureMonths ?? 0);
+      if (!emiStartDate) emiStartDate = addMonths(start, 1);
+    }
 
     const investor = await this.prisma.$transaction(async (tx) => {
       const created = await tx.investor.create({
         data: {
-          name: rest.name.trim(),
-          phone: rest.phone?.trim() || null,
-          email: rest.email?.trim() || null,
-          address: rest.address?.trim() || null,
-          panNumber: rest.panNumber?.trim() || null,
-          bankDetails: rest.bankDetails?.trim() || null,
-          sharePercentage: rest.sharePercentage != null ? new Prisma.Decimal(rest.sharePercentage) : null,
-          expectedRoi: rest.expectedRoi != null ? new Prisma.Decimal(rest.expectedRoi) : null,
-          status: rest.status ?? 'ACTIVE',
-          joinedDate: joinedDate ? new Date(joinedDate) : new Date(),
-          notes: rest.notes?.trim() || null,
+          kind,
+          name: dto.name.trim(),
+          phone: dto.phone?.trim() || null,
+          email: dto.email?.trim() || null,
+          address: dto.address?.trim() || null,
+          panNumber: dto.panNumber?.trim() || null,
+          bankDetails: dto.bankDetails?.trim() || null,
+          monthlyRate: kind === 'INVESTOR' ? decimalOrNull(dto.monthlyRate ?? null) : null,
+          annualRate: kind === 'BANK' ? decimalOrNull(dto.annualRate ?? null) : null,
+          tenureMonths: kind === 'BANK' ? dto.tenureMonths ?? null : null,
+          emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
+          emiStartDate: kind === 'BANK' ? emiStartDate : null,
+          status: 'ACTIVE',
+          joinedDate: start,
+          notes: dto.notes?.trim() || null,
         },
       });
-
       if (initialInvestment && initialInvestment > 0) {
         await tx.investorTransaction.create({
           data: {
             investorId: created.id,
             type: 'INVESTMENT',
-            date: joinedDate ? new Date(joinedDate) : new Date(),
+            date: start,
             amount: new Prisma.Decimal(initialInvestment),
-            paymentMode: initialPaymentMode?.trim() || 'BANK_TRANSFER',
-            reference: initialReference?.trim() || 'Initial Capital Investment',
-            notes: 'Initial capital investment on onboarding',
+            paymentMode: initialPaymentMode?.trim() || null,
+            reference: initialReference?.trim() || null,
+            notes: kind === 'BANK' ? 'Loan amount received' : 'Principal received',
             createdById: userId,
           },
         });
       }
-
       return created;
     });
 
@@ -77,78 +154,27 @@ export class InvestorsService {
       action: 'INVESTOR_CREATED',
       targetType: 'Investor',
       targetId: investor.id,
-      metadata: { name: investor.name, initialInvestment },
+      metadata: { name: investor.name, kind, initialInvestment },
     });
-
     return this.findOne(investor.id);
   }
 
   async findAll(params: { search?: string; status?: string }) {
     const where: Prisma.InvestorWhereInput = {};
-
-    if (params.status && params.status !== 'ALL') {
-      where.status = params.status;
-    }
-
+    if (params.status === 'ACTIVE') where.status = 'ACTIVE';
+    else if (params.status === 'COMPLETED') where.status = { not: 'ACTIVE' };
     if (params.search?.trim()) {
       const q = params.search.trim();
-      where.OR = [
-        { name: { contains: q } },
-        { phone: { contains: q } },
-        { email: { contains: q } },
-        { panNumber: { contains: q } },
-      ];
+      where.OR = [{ name: { contains: q } }, { phone: { contains: q } }, { email: { contains: q } }, { panNumber: { contains: q } }];
     }
-
     const investors = await this.prisma.investor.findMany({
       where,
-      include: {
-        transactions: {
-          orderBy: { date: 'desc' },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
+      include: { transactions: { orderBy: [{ date: 'desc' }, { createdAt: 'desc' }] } },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
     });
-
-    // Calculate system-wide active capital to compute dynamic share if needed
-    let totalSystemActiveCapital = 0;
-    const computed = investors.map((inv) => {
-      let totalInvested = 0;
-      let totalPayouts = 0;
-
-      for (const tx of inv.transactions) {
-        const amt = num(tx.amount);
-        if (tx.type === 'INVESTMENT') totalInvested += amt;
-        else if (tx.type === 'PAYOUT') totalPayouts += amt;
-      }
-
-      const currentBalance = totalInvested - totalPayouts;
-      if (inv.status === 'ACTIVE' && currentBalance > 0) {
-        totalSystemActiveCapital += currentBalance;
-      }
-
-      return {
-        ...inv,
-        totalInvested: round(totalInvested),
-        totalPayouts: round(totalPayouts),
-        currentBalance: round(currentBalance),
-        roi: totalInvested > 0 ? round((totalPayouts / totalInvested) * 100) : 0,
-        transactionsCount: inv.transactions.length,
-      };
-    });
-
-    return computed.map((inv) => {
-      const explicitShare = inv.sharePercentage ? num(inv.sharePercentage) : null;
-      const dynamicShare =
-        totalSystemActiveCapital > 0 && inv.currentBalance > 0
-          ? round((inv.currentBalance / totalSystemActiveCapital) * 100)
-          : 0;
-
-      return {
-        ...inv,
-        effectiveSharePercentage: explicitShare ?? dynamicShare,
-        isDynamicShare: explicitShare == null,
-      };
+    return investors.map((inv) => {
+      const { transactions, ...rest } = this.withSummary(inv);
+      return { ...rest, transactionsCount: transactions.length };
     });
   }
 
@@ -157,235 +183,188 @@ export class InvestorsService {
       where: { id },
       include: {
         transactions: {
-          include: {
-            createdBy: { select: { id: true, name: true, email: true } },
-          },
-          orderBy: { date: 'desc' },
+          include: { createdBy: { select: { id: true, name: true, email: true } } },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
         },
       },
     });
-
     if (!investor) throw new NotFoundException('Investor not found');
-
-    let totalInvested = 0;
-    let totalPayouts = 0;
-
-    for (const tx of investor.transactions) {
-      const amt = num(tx.amount);
-      if (tx.type === 'INVESTMENT') totalInvested += amt;
-      else if (tx.type === 'PAYOUT') totalPayouts += amt;
-    }
-
-    const currentBalance = totalInvested - totalPayouts;
-    const roi = totalInvested > 0 ? round((totalPayouts / totalInvested) * 100) : 0;
-
-    return {
-      ...investor,
-      totalInvested: round(totalInvested),
-      totalPayouts: round(totalPayouts),
-      currentBalance: round(currentBalance),
-      roi,
-    };
+    return this.withSummary(investor);
   }
 
   async update(id: string, dto: UpdateInvestorDto, userId: string, userEmail?: string) {
-    const existing = await this.prisma.investor.findUnique({ where: { id } });
+    const existing = await this.prisma.investor.findUnique({ where: { id }, include: { transactions: true } });
     if (!existing) throw new NotFoundException('Investor not found');
+    const kind: InvestmentKind = (dto.kind ?? existing.kind) === 'BANK' ? 'BANK' : 'INVESTOR';
+    if (kind !== existing.kind) {
+      const bad = existing.transactions.find((t) => !ALLOWED_TYPES[kind].includes(t.type as EntryType) && t.type !== 'PAYOUT');
+      if (bad) throw new BadRequestException(`This has ${entryLabel(existing.kind as InvestmentKind, bad.type as EntryType)} entries, so it cannot be changed to ${kind === 'BANK' ? 'Bank Finance' : 'Investor'}.`);
+    }
+    const merged = {
+      monthlyRate: dto.monthlyRate !== undefined ? dto.monthlyRate : existing.monthlyRate != null ? num(existing.monthlyRate) : null,
+      annualRate: dto.annualRate !== undefined ? dto.annualRate : existing.annualRate != null ? num(existing.annualRate) : null,
+      tenureMonths: dto.tenureMonths !== undefined ? dto.tenureMonths : existing.tenureMonths,
+    };
+    this.validateTerms(kind, merged);
 
-    const updated = await this.prisma.investor.update({
-      where: { id },
-      data: {
-        name: dto.name ? dto.name.trim() : undefined,
-        phone: dto.phone !== undefined ? (dto.phone?.trim() || null) : undefined,
-        email: dto.email !== undefined ? (dto.email?.trim() || null) : undefined,
-        address: dto.address !== undefined ? (dto.address?.trim() || null) : undefined,
-        panNumber: dto.panNumber !== undefined ? (dto.panNumber?.trim() || null) : undefined,
-        bankDetails: dto.bankDetails !== undefined ? (dto.bankDetails?.trim() || null) : undefined,
-        sharePercentage:
-          dto.sharePercentage !== undefined
-            ? dto.sharePercentage != null
-              ? new Prisma.Decimal(dto.sharePercentage)
-              : null
-            : undefined,
-        expectedRoi:
-          dto.expectedRoi !== undefined
-            ? dto.expectedRoi != null
-              ? new Prisma.Decimal(dto.expectedRoi)
-              : null
-            : undefined,
-        status: dto.status ?? undefined,
-        joinedDate: dto.joinedDate ? new Date(dto.joinedDate) : undefined,
-        notes: dto.notes !== undefined ? (dto.notes?.trim() || null) : undefined,
-      },
-    });
-
-    await this.audit.log({
-      userId,
-      userEmail,
-      action: 'INVESTOR_UPDATED',
-      targetType: 'Investor',
-      targetId: id,
-      metadata: { dto },
-    });
-
-    return this.findOne(updated.id);
-  }
-
-  async remove(id: string, userId: string, userEmail?: string) {
-    const existing = await this.prisma.investor.findUnique({
-      where: { id },
-      include: { _count: { select: { transactions: true } } },
-    });
-    if (!existing) throw new NotFoundException('Investor not found');
-
-    // If investor has existing transactions, mark as INACTIVE rather than hard delete to protect financial audit history
-    if (existing._count.transactions > 0) {
-      await this.prisma.investor.update({
-        where: { id },
-        data: { status: 'INACTIVE' },
-      });
-
-      await this.audit.log({
-        userId,
-        userEmail,
-        action: 'INVESTOR_DEACTIVATED',
-        targetType: 'Investor',
-        targetId: id,
-        metadata: { reason: 'Has existing financial transactions' },
-      });
-
-      return { success: true, message: 'Investor has transaction history and has been deactivated.' };
+    let emiAmount = dto.emiAmount;
+    if (kind === 'BANK' && dto.emiAmount === null) {
+      // Cleared by the user: work it out again from the loan received.
+      const received = existing.transactions.filter((t) => t.type === 'INVESTMENT').reduce((s, t) => s + num(t.amount), 0);
+      emiAmount = emiFor(received, merged.annualRate ?? 0, merged.tenureMonths ?? 0) || null;
     }
 
-    await this.prisma.investor.delete({ where: { id } });
+    await this.prisma.investor.update({
+      where: { id },
+      data: {
+        kind,
+        name: dto.name ? dto.name.trim() : undefined,
+        phone: dto.phone !== undefined ? dto.phone?.trim() || null : undefined,
+        email: dto.email !== undefined ? dto.email?.trim() || null : undefined,
+        address: dto.address !== undefined ? dto.address?.trim() || null : undefined,
+        panNumber: dto.panNumber !== undefined ? dto.panNumber?.trim() || null : undefined,
+        bankDetails: dto.bankDetails !== undefined ? dto.bankDetails?.trim() || null : undefined,
+        monthlyRate: kind === 'INVESTOR' ? decimalOrNull(dto.monthlyRate) : null,
+        annualRate: kind === 'BANK' ? decimalOrNull(dto.annualRate) : null,
+        tenureMonths: kind === 'BANK' ? dto.tenureMonths : null,
+        emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
+        emiStartDate: kind === 'BANK' ? (dto.emiStartDate !== undefined ? (dto.emiStartDate ? new Date(dto.emiStartDate) : null) : undefined) : null,
+        joinedDate: dto.joinedDate ? new Date(dto.joinedDate) : undefined,
+        notes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
+      },
+    });
+    await this.audit.log({ userId, userEmail, action: 'INVESTOR_UPDATED', targetType: 'Investor', targetId: id, metadata: { dto } });
+    return this.findOne(id);
+  }
 
+  /** Only an investment with no payment entries can be deleted; others are kept as history. */
+  async remove(id: string, userId: string, userEmail?: string) {
+    const existing = await this.prisma.investor.findUnique({ where: { id }, include: { _count: { select: { transactions: true } } } });
+    if (!existing) throw new NotFoundException('Investor not found');
+    if (existing._count.transactions > 0) {
+      throw new BadRequestException('This has payment entries, so it is kept for history. Use "Mark as Settled" when it is fully repaid.');
+    }
+    await this.prisma.investor.delete({ where: { id } });
+    await this.audit.log({ userId, userEmail, action: 'INVESTOR_DELETED', targetType: 'Investor', targetId: id, metadata: { name: existing.name } });
+    return { success: true, message: 'Deleted.' };
+  }
+
+  async settle(id: string, date: string | undefined, userId: string, userEmail?: string) {
+    const inv = await this.findOne(id);
+    if (inv.completed) throw new BadRequestException('This is already settled.');
+    if (!inv.summary.canSettle) {
+      throw new BadRequestException(`Principal of ${rupees(inv.summary.principalLeft)} is still to be repaid, so it cannot be settled yet.`);
+    }
+    const settledAt = date ? new Date(date) : new Date();
+    await this.prisma.investor.update({ where: { id }, data: { status: 'SETTLED', settledAt } });
     await this.audit.log({
       userId,
       userEmail,
-      action: 'INVESTOR_DELETED',
+      action: 'INVESTOR_SETTLED',
       targetType: 'Investor',
       targetId: id,
-      metadata: { name: existing.name },
+      metadata: { interestLeft: inv.kind === 'INVESTOR' ? inv.summary.interestLeft : 0, settledAt: ymd(settledAt) },
     });
+    return this.findOne(id);
+  }
 
-    return { success: true, message: 'Investor deleted successfully.' };
+  async reopen(id: string, userId: string, userEmail?: string) {
+    const inv = await this.prisma.investor.findUnique({ where: { id } });
+    if (!inv) throw new NotFoundException('Investor not found');
+    await this.prisma.investor.update({ where: { id }, data: { status: 'ACTIVE', settledAt: null } });
+    await this.audit.log({ userId, userEmail, action: 'INVESTOR_REOPENED', targetType: 'Investor', targetId: id });
+    return this.findOne(id);
   }
 
   // ---------------------------------------------------------------------------
-  // Investor Transactions CRUD
+  // Payment entries (these also appear on the Payments page)
   // ---------------------------------------------------------------------------
 
-  async createTransaction(investorId: string, dto: CreateInvestorTransactionDto, userId: string, userEmail?: string) {
-    const investor = await this.prisma.investor.findUnique({ where: { id: investorId } });
-    if (!investor) throw new NotFoundException('Investor not found');
+  /** Checks one new or changed entry against the investment, with the other entries as they are. */
+  private async checkEntry(investorId: string, type: EntryType, amount: number, excludeTxId?: string) {
+    const inv = await this.prisma.investor.findUnique({ where: { id: investorId }, include: { transactions: true } });
+    if (!inv) throw new NotFoundException('Investor not found');
+    if (isCompleted(inv.status)) throw new BadRequestException(`${inv.name} is settled. Reopen it first to add or change entries.`);
+    const kind = inv.kind === 'BANK' ? 'BANK' : 'INVESTOR';
+    if (!ALLOWED_TYPES[kind].includes(type)) {
+      throw new BadRequestException(`${entryLabel(kind, type)} is not used for ${kind === 'BANK' ? 'bank finance' : 'investors'}.`);
+    }
+    if (type === 'PRINCIPAL') {
+      const others = inv.transactions.filter((t) => t.id !== excludeTxId);
+      const left = summarize(termsOf(inv), entriesOf(others)).principalLeft;
+      if (amount > left + 0.5) throw new BadRequestException(`That is more than the principal left (${rupees(left)}).`);
+    }
+    return inv;
+  }
 
+  async createTransaction(investorId: string, dto: CreateInvestorTransactionDto, userId: string, userEmail?: string) {
+    await this.checkEntry(investorId, dto.type as EntryType, dto.amount);
     const tx = await this.prisma.investorTransaction.create({
       data: {
         investorId,
         type: dto.type,
         date: new Date(dto.date),
         amount: new Prisma.Decimal(dto.amount),
-        paymentMode: dto.paymentMode?.trim() || 'BANK_TRANSFER',
+        paymentMode: dto.paymentMode?.trim() || null,
         reference: dto.reference?.trim() || null,
         notes: dto.notes?.trim() || null,
-        periodFrom: dto.periodFrom ? new Date(dto.periodFrom) : null,
-        periodTo: dto.periodTo ? new Date(dto.periodTo) : null,
         createdById: userId,
       },
-      include: {
-        createdBy: { select: { id: true, name: true, email: true } },
-      },
     });
-
     await this.audit.log({
       userId,
       userEmail,
-      action: dto.type === 'INVESTMENT' ? 'INVESTOR_CAPITAL_ADDED' : 'INVESTOR_PAYOUT_LOGGED',
+      action: dto.type === 'INVESTMENT' ? 'INVESTOR_CAPITAL_ADDED' : 'INVESTOR_PAYMENT_LOGGED',
       targetType: 'InvestorTransaction',
       targetId: tx.id,
       metadata: { investorId, amount: dto.amount, type: dto.type },
     });
-
     return tx;
   }
 
   async updateTransaction(txId: string, dto: UpdateInvestorTransactionDto, userId: string, userEmail?: string) {
     const existing = await this.prisma.investorTransaction.findUnique({ where: { id: txId } });
-    if (!existing) throw new NotFoundException('Transaction not found');
-
+    if (!existing) throw new NotFoundException('Entry not found');
+    const type = (dto.type ?? (existing.type === 'PAYOUT' ? 'INTEREST' : existing.type)) as EntryType;
+    await this.checkEntry(existing.investorId, type, dto.amount ?? num(existing.amount), txId);
     const updated = await this.prisma.investorTransaction.update({
       where: { id: txId },
       data: {
-        type: dto.type ?? undefined,
+        type,
         date: dto.date ? new Date(dto.date) : undefined,
         amount: dto.amount != null ? new Prisma.Decimal(dto.amount) : undefined,
-        paymentMode: dto.paymentMode !== undefined ? (dto.paymentMode?.trim() || null) : undefined,
-        reference: dto.reference !== undefined ? (dto.reference?.trim() || null) : undefined,
-        notes: dto.notes !== undefined ? (dto.notes?.trim() || null) : undefined,
-        periodFrom: dto.periodFrom !== undefined ? (dto.periodFrom ? new Date(dto.periodFrom) : null) : undefined,
-        periodTo: dto.periodTo !== undefined ? (dto.periodTo ? new Date(dto.periodTo) : null) : undefined,
-      },
-      include: {
-        createdBy: { select: { id: true, name: true, email: true } },
+        paymentMode: dto.paymentMode !== undefined ? dto.paymentMode?.trim() || null : undefined,
+        reference: dto.reference !== undefined ? dto.reference?.trim() || null : undefined,
+        notes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
       },
     });
-
-    await this.audit.log({
-      userId,
-      userEmail,
-      action: 'INVESTOR_TRANSACTION_UPDATED',
-      targetType: 'InvestorTransaction',
-      targetId: txId,
-      metadata: { dto },
-    });
-
+    await this.audit.log({ userId, userEmail, action: 'INVESTOR_TRANSACTION_UPDATED', targetType: 'InvestorTransaction', targetId: txId, metadata: { dto } });
     return updated;
   }
 
   async removeTransaction(txId: string, userId: string, userEmail?: string) {
-    const existing = await this.prisma.investorTransaction.findUnique({ where: { id: txId } });
-    if (!existing) throw new NotFoundException('Transaction not found');
-
+    const existing = await this.prisma.investorTransaction.findUnique({ where: { id: txId }, include: { investor: { select: { status: true, name: true } } } });
+    if (!existing) throw new NotFoundException('Entry not found');
+    if (isCompleted(existing.investor.status)) throw new BadRequestException(`${existing.investor.name} is settled. Reopen it first to change entries.`);
     await this.prisma.investorTransaction.delete({ where: { id: txId } });
-
     await this.audit.log({
       userId,
       userEmail,
       action: 'INVESTOR_TRANSACTION_DELETED',
       targetType: 'InvestorTransaction',
       targetId: txId,
-      metadata: { investorId: existing.investorId, amount: Number(existing.amount), type: existing.type },
+      metadata: { investorId: existing.investorId, amount: num(existing.amount), type: existing.type },
     });
-
-    return { success: true, message: 'Transaction deleted successfully.' };
-  }
-
-  async distributeProfit(dto: DistributeProfitDto, userId: string, userEmail?: string) {
-    return this.createTransaction(
-      dto.investorId,
-      {
-        type: InvestorTransactionTypeDto.PAYOUT,
-        amount: dto.amount,
-        date: dto.date,
-        paymentMode: dto.paymentMode ?? 'BANK_TRANSFER',
-        reference: dto.reference ?? 'Profit Share Distribution',
-        notes: dto.notes ?? 'Profit Share Distribution for Period',
-        periodFrom: dto.periodFrom,
-        periodTo: dto.periodTo,
-      },
-      userId,
-      userEmail,
-    );
+    return { success: true, message: 'Entry deleted.' };
   }
 
   // ---------------------------------------------------------------------------
-  // Overall High-Level Stats
+  // Top bar (live P&L) - company figures only; investor money is not profit
   // ---------------------------------------------------------------------------
 
   async getStats() {
-    const [investors, transactions, customerPays, partyPays, supplierPays, workerPays, expenses] = await Promise.all([
-      this.prisma.investor.findMany(),
-      this.prisma.investorTransaction.findMany(),
+    const [investors, customerPays, partyPays, supplierPays, workerPays, expenses] = await Promise.all([
+      this.prisma.investor.findMany({ include: { transactions: true } }),
       this.prisma.customerOrderPayment.findMany({ select: { amount: true } }),
       this.prisma.partyOrderPayment.findMany({ select: { amount: true } }),
       this.prisma.supplierPayment.findMany({ select: { amount: true } }),
@@ -393,57 +372,36 @@ export class InvestorsService {
       this.prisma.expense.findMany({ where: { status: 'ACTIVE', scope: 'COMPANY' }, select: { amount: true } }),
     ]);
 
-    let totalCapitalInvested = 0;
-    let totalPayoutsDistributed = 0;
-
-    for (const tx of transactions) {
-      const amt = num(tx.amount);
-      if (tx.type === 'INVESTMENT') totalCapitalInvested += amt;
-      else if (tx.type === 'PAYOUT') totalPayoutsDistributed += amt;
+    let received = 0;
+    let repaid = 0;
+    let left = 0;
+    for (const inv of investors) {
+      const s = summarize(termsOf(inv), entriesOf(inv.transactions));
+      received += s.principalReceived;
+      repaid += s.principalRepaid + s.interestPaid;
+      left += s.principalLeft;
     }
-
-    const netActiveCapital = totalCapitalInvested - totalPayoutsDistributed;
-    const totalInvestors = investors.length;
-    const activeInvestors = investors.filter((i) => i.status === 'ACTIVE').length;
-
-    // Company Lifetime Financial Totals
     const totalRevenue = customerPays.reduce((s, p) => s + num(p.amount), 0) + partyPays.reduce((s, p) => s + num(p.amount), 0);
     const totalCosts =
-      supplierPays.reduce((s, p) => s + num(p.amount), 0) +
-      workerPays.reduce((s, p) => s + num(p.amount), 0) +
-      expenses.reduce((s, e) => s + num(e.amount), 0);
-    const lifetimeNetProfit = totalRevenue - totalCosts;
+      supplierPays.reduce((s, p) => s + num(p.amount), 0) + workerPays.reduce((s, p) => s + num(p.amount), 0) + expenses.reduce((s, e) => s + num(e.amount), 0);
 
     return {
-      totalInvestors,
-      activeInvestors,
-      totalCapitalInvested: round(totalCapitalInvested),
-      totalPayoutsDistributed: round(totalPayoutsDistributed),
-      netActiveCapital: round(netActiveCapital),
-      overallRoi: totalCapitalInvested > 0 ? round((totalPayoutsDistributed / totalCapitalInvested) * 100) : 0,
+      totalInvestors: investors.length,
+      activeInvestors: investors.filter((i) => i.status === 'ACTIVE').length,
+      totalCapitalInvested: round(received),
+      totalPayoutsDistributed: round(repaid),
+      netActiveCapital: round(left),
+      overallRoi: 0,
       lifetimeCompanyRevenue: round(totalRevenue),
       lifetimeCompanyCosts: round(totalCosts),
-      lifetimeCompanyNetProfit: round(lifetimeNetProfit),
+      lifetimeCompanyNetProfit: round(totalRevenue - totalCosts),
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Live Sensex (Top Task Bar Profit & Loss Live Tracker)
-  // ---------------------------------------------------------------------------
-
   async getLiveSensex() {
     const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthRange = { gte: startOfMonth, lte: now };
-
-    const [
-      customerMonthPays,
-      partyMonthPays,
-      supplierMonthPays,
-      workerMonthPays,
-      expenseMonthPays,
-      stats,
-    ] = await Promise.all([
+    const monthRange = { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: now };
+    const [c, p, s, w, e, stats] = await Promise.all([
       this.prisma.customerOrderPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
       this.prisma.partyOrderPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
       this.prisma.supplierPayment.findMany({ where: { date: monthRange }, select: { amount: true } }),
@@ -451,26 +409,15 @@ export class InvestorsService {
       this.prisma.expense.findMany({ where: { date: monthRange, status: 'ACTIVE', scope: 'COMPANY' }, select: { amount: true } }),
       this.getStats(),
     ]);
-
-    const monthRevenue = round(
-      customerMonthPays.reduce((s, p) => s + num(p.amount), 0) +
-      partyMonthPays.reduce((s, p) => s + num(p.amount), 0),
-    );
-
-    const monthCosts = round(
-      supplierMonthPays.reduce((s, p) => s + num(p.amount), 0) +
-      workerMonthPays.reduce((s, p) => s + num(p.amount), 0) +
-      expenseMonthPays.reduce((s, e) => s + num(e.amount), 0),
-    );
-
+    const sum = (rows: { amount: Prisma.Decimal }[]) => rows.reduce((t, r) => t + num(r.amount), 0);
+    const monthRevenue = round(sum(c) + sum(p));
+    const monthCosts = round(sum(s) + sum(w) + sum(e));
     const monthProfit = round(monthRevenue - monthCosts);
-    const profitMargin = monthRevenue > 0 ? round((monthProfit / monthRevenue) * 100) : 0;
-
     return {
       monthProfit,
       monthRevenue,
       monthCosts,
-      profitMargin,
+      profitMargin: monthRevenue > 0 ? round((monthProfit / monthRevenue) * 100) : 0,
       lifetimeProfit: stats.lifetimeCompanyNetProfit,
       lifetimeRevenue: stats.lifetimeCompanyRevenue,
       activeInvestors: stats.activeInvestors,
@@ -481,372 +428,207 @@ export class InvestorsService {
   }
 
   // ---------------------------------------------------------------------------
-  // Profit & Loss Calculation & Investor Share Allocation
+  // Report (shown under Reports)
   // ---------------------------------------------------------------------------
 
-  async calculatePnl(params: { from?: string; to?: string }) {
+  async report(params: { from?: string; to?: string }) {
     const range = dateRange(params.from, params.to);
-
-    const [
-      customerPays,
-      partyPays,
-      supplierPays,
-      workerPays,
-      expenses,
-      activeInvestors,
-      periodPayouts,
-    ] = await Promise.all([
-      this.prisma.customerOrderPayment.findMany({ where: { date: range }, select: { amount: true } }),
-      this.prisma.partyOrderPayment.findMany({ where: { date: range }, select: { amount: true } }),
-      this.prisma.supplierPayment.findMany({ where: { date: range }, select: { amount: true } }),
-      this.prisma.carpenterPayment.findMany({ where: { date: range, paymentType: { not: 'DEDUCTION' } }, select: { amount: true } }),
-      this.prisma.expense.findMany({ where: { date: range, status: 'ACTIVE', scope: 'COMPANY' }, select: { amount: true } }),
-      this.prisma.investor.findMany({
-        where: { status: 'ACTIVE' },
-        include: { transactions: true },
-      }),
-      this.prisma.investorTransaction.findMany({
-        where: { type: 'PAYOUT', date: range },
-        select: { investorId: true, amount: true },
-      }),
-    ]);
-
-    const retailRevenue = round(customerPays.reduce((s, p) => s + num(p.amount), 0));
-    const wholesaleRevenue = round(partyPays.reduce((s, p) => s + num(p.amount), 0));
-    const totalRevenue = round(retailRevenue + wholesaleRevenue);
-
-    const materialCosts = round(supplierPays.reduce((s, p) => s + num(p.amount), 0));
-    const labourCosts = round(workerPays.reduce((s, p) => s + num(p.amount), 0));
-    const operatingExpenses = round(expenses.reduce((s, e) => s + num(e.amount), 0));
-    const totalCosts = round(materialCosts + labourCosts + operatingExpenses);
-
-    const netProfit = round(totalRevenue - totalCosts);
-    const profitMargin = totalRevenue > 0 ? round((netProfit / totalRevenue) * 100) : 0;
-
-    // Map period payouts per investor
-    const periodPayoutsMap = new Map<string, number>();
-    for (const p of periodPayouts) {
-      periodPayoutsMap.set(p.investorId, (periodPayoutsMap.get(p.investorId) || 0) + num(p.amount));
-    }
-
-    // Compute total active capital across all active investors
-    let totalActiveCapital = 0;
-    const investorCapitals = activeInvestors.map((inv) => {
-      let invested = 0;
-      let payouts = 0;
-      for (const tx of inv.transactions) {
-        if (tx.type === 'INVESTMENT') invested += num(tx.amount);
-        else if (tx.type === 'PAYOUT') payouts += num(tx.amount);
-      }
-      const net = Math.max(0, invested - payouts);
-      totalActiveCapital += net;
-      return { id: inv.id, invested, payouts, net };
+    const investors = await this.prisma.investor.findMany({
+      include: { transactions: { orderBy: [{ date: 'desc' }, { createdAt: 'desc' }] } },
+      orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
     });
 
-    const capitalMap = new Map(investorCapitals.map((c) => [c.id, c]));
+    const history: {
+      id: string;
+      date: Date;
+      investorId: string;
+      name: string;
+      kind: InvestmentKind;
+      type: EntryType;
+      label: string;
+      amount: number;
+      interest: number;
+      principal: number;
+      direction: 'IN' | 'OUT';
+      mode: string | null;
+      reference: string | null;
+      notes: string | null;
+    }[] = [];
 
-    // Build investor allocation breakdown
-    let totalAllocatedProfit = 0;
-    let totalAllocatedPayoutsInPeriod = 0;
-
-    const investorBreakdown = activeInvestors.map((inv) => {
-      const cap = capitalMap.get(inv.id);
-      const explicitShare = inv.sharePercentage ? num(inv.sharePercentage) : null;
-      const dynamicShare =
-        totalActiveCapital > 0 && cap && cap.net > 0 ? round((cap.net / totalActiveCapital) * 100) : 0;
-
-      const sharePercentage = explicitShare ?? dynamicShare;
-      const allocatedProfit = round(netProfit * (sharePercentage / 100));
-      const payoutsInPeriod = round(periodPayoutsMap.get(inv.id) || 0);
-      const balanceToDistribute = round(allocatedProfit - payoutsInPeriod);
-
-      totalAllocatedProfit += allocatedProfit;
-      totalAllocatedPayoutsInPeriod += payoutsInPeriod;
-
+    const rows = investors.map((inv) => {
+      const terms = termsOf(inv);
+      const s = summarize(terms, entriesOf(inv.transactions));
+      const period = { received: 0, interestPaid: 0, principalRepaid: 0 };
+      for (const t of inv.transactions) {
+        const amount = num(t.amount);
+        const type = t.type as EntryType;
+        const split = s.splits[t.id];
+        const interest = type === 'EMI' ? split?.interest ?? 0 : type === 'INTEREST' || type === 'PAYOUT' ? amount : 0;
+        const principal = type === 'EMI' ? split?.principal ?? 0 : type === 'PRINCIPAL' ? amount : 0;
+        if (!inRange(t.date, range)) continue;
+        if (type === 'INVESTMENT') period.received += amount;
+        period.interestPaid += interest;
+        period.principalRepaid += principal;
+        history.push({
+          id: t.id,
+          date: t.date,
+          investorId: inv.id,
+          name: inv.name,
+          kind: terms.kind,
+          type,
+          label: entryLabel(terms.kind, type),
+          amount,
+          interest: round(interest),
+          principal: round(principal),
+          direction: type === 'INVESTMENT' ? 'IN' : 'OUT',
+          mode: t.paymentMode,
+          reference: t.reference,
+          notes: t.notes,
+        });
+      }
       return {
         id: inv.id,
         name: inv.name,
-        phone: inv.phone,
-        totalInvested: round(cap?.invested || 0),
-        activeCapital: round(cap?.net || 0),
-        sharePercentage,
-        isDynamicShare: explicitShare == null,
-        allocatedProfit,
-        payoutsInPeriod,
-        balanceToDistribute,
-        allTimePayouts: round(cap?.payouts || 0),
+        kind: terms.kind,
+        status: isCompleted(inv.status) ? 'SETTLED' : 'ACTIVE',
+        settledAt: inv.settledAt,
+        rate: terms.kind === 'BANK' ? `${terms.annualRate ?? 0}% / year` : `${terms.monthlyRate ?? 0}% / month`,
+        ...s,
+        splits: undefined,
+        period: { received: round(period.received), interestPaid: round(period.interestPaid), principalRepaid: round(period.principalRepaid) },
       };
     });
 
+    history.sort((a, b) => b.date.getTime() - a.date.getTime());
+    const total = (pick: (r: (typeof rows)[number]) => number, filter: (r: (typeof rows)[number]) => boolean = () => true) =>
+      round(rows.filter(filter).reduce((t, r) => t + pick(r), 0));
+    const isBank = (r: (typeof rows)[number]) => r.kind === 'BANK';
+    const isInv = (r: (typeof rows)[number]) => r.kind === 'INVESTOR';
+
     return {
-      period: { from: params.from || null, to: params.to || null },
-      revenue: {
-        retail: retailRevenue,
-        wholesale: wholesaleRevenue,
-        total: totalRevenue,
+      period: { from: params.from ?? null, to: params.to ?? null },
+      totals: {
+        principalReceived: total((r) => r.principalReceived),
+        fromBanks: total((r) => r.principalReceived, isBank),
+        fromInvestors: total((r) => r.principalReceived, isInv),
+        principalRepaid: total((r) => r.principalRepaid),
+        principalLeft: total((r) => r.principalLeft),
+        interestDue: total((r) => r.interestDue),
+        interestPaid: total((r) => r.interestPaid),
+        investorInterestLeft: total((r) => Math.max(0, r.interestLeft), isInv),
+        bankInterestLeft: total((r) => r.interestLeft, isBank),
+        active: rows.filter((r) => r.status === 'ACTIVE').length,
+        settled: rows.filter((r) => r.status === 'SETTLED').length,
+        period: {
+          received: total((r) => r.period.received),
+          interestPaid: total((r) => r.period.interestPaid),
+          principalRepaid: total((r) => r.period.principalRepaid),
+        },
       },
-      costs: {
-        materials: materialCosts,
-        labour: labourCosts,
-        expenses: operatingExpenses,
-        total: totalCosts,
-      },
-      companyNetProfit: netProfit,
-      profitMargin,
-      totalActiveCapital: round(totalActiveCapital),
-      totalAllocatedProfit: round(totalAllocatedProfit),
-      totalPayoutsInPeriod: round(totalAllocatedPayoutsInPeriod),
-      retainedCompanyProfit: round(netProfit - totalAllocatedProfit),
-      investors: investorBreakdown,
+      rows,
+      history,
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // PDF Statement Generator
-  // ---------------------------------------------------------------------------
+  async generateReportPdf(params: { from?: string; to?: string; periodLabel?: string }): Promise<Buffer> {
+    const r = await this.report(params);
+    const t = r.totals;
+    const periodText = params.periodLabel || (params.from || params.to ? `${params.from || '...'} to ${params.to || 'today'}` : 'All time');
+    const rowHtml = r.rows
+      .map(
+        (x) => `<tr>
+          <td><strong>${escapeHtml(x.name)}</strong><br/><span style="color:#6b7280;font-size:10px">${x.kind === 'BANK' ? 'Bank finance' : 'Investor'} · ${escapeHtml(x.rate)}</span></td>
+          <td>${x.status === 'SETTLED' ? `Settled${x.settledAt ? ` ${ymd(x.settledAt)}` : ''}` : 'Active'}</td>
+          <td style="text-align:right">${rupees(x.principalReceived)}</td>
+          <td style="text-align:right">${rupees(x.principalRepaid)}</td>
+          <td style="text-align:right;font-weight:700">${rupees(x.principalLeft)}</td>
+          <td style="text-align:right">${rupees(x.interestPaid)}</td>
+          <td style="text-align:right">${x.kind === 'BANK' ? `${rupees(x.interestLeft)}<br/><span style="color:#6b7280;font-size:10px">in future EMIs</span>` : rupees(Math.max(0, x.interestLeft))}</td>
+        </tr>`,
+      )
+      .join('');
+    const historyHtml = r.history
+      .map(
+        (h) => `<tr>
+          <td>${ymd(h.date)}</td>
+          <td>${escapeHtml(h.name)}</td>
+          <td>${escapeHtml(h.label)}${h.type === 'EMI' ? `<br/><span style="color:#6b7280;font-size:10px">Interest ${rupees(h.interest)} + Principal ${rupees(h.principal)}</span>` : ''}</td>
+          <td>${h.direction === 'IN' ? 'In' : 'Out'}</td>
+          <td style="text-align:right">${rupees(h.amount)}</td>
+          <td>${escapeHtml(h.mode || '-')}</td>
+          <td>${escapeHtml(h.reference || '-')}</td>
+        </tr>`,
+      )
+      .join('');
 
-  async generateStatementPdf(investorId: string): Promise<Buffer> {
-    const investor = await this.findOne(investorId);
-
-    const rows = investor.transactions.map((tx) => `
-      <tr>
-        <td>${tx.date.toISOString().slice(0, 10)}</td>
-        <td>
-          <span style="font-weight: 600; color: ${tx.type === 'INVESTMENT' ? '#1baf7a' : '#eb6834'};">
-            ${tx.type}
-          </span>
-        </td>
-        <td style="text-align: right; font-weight: 600;">₹${Number(tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-        <td>${escapeHtml(tx.paymentMode || '—')}</td>
-        <td>${escapeHtml(tx.reference || '—')}</td>
-        <td>${escapeHtml(tx.notes || '—')}</td>
-      </tr>
-    `).join('');
-
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>Investor Statement - ${escapeHtml(investor.name)}</title>
-        <style>
-          ${REPORT_PDF_STYLES}
-          .investor-card {
-            border: 1px solid #e3e1d9;
-            background: #faf9f6;
-            border-radius: 8px;
-            padding: 14px 18px;
-            margin-bottom: 20px;
-          }
-          .investor-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-            font-size: 12px;
-          }
-        </style>
-      </head>
-      <body>
-        ${renderReportHeader(`Investor Statement: ${investor.name}`)}
-        <div class="body">
-          <div class="investor-card">
-            <div class="investor-grid">
-              <div><strong>Name:</strong> ${escapeHtml(investor.name)}</div>
-              <div><strong>Status:</strong> ${escapeHtml(investor.status)}</div>
-              <div><strong>Phone:</strong> ${escapeHtml(investor.phone || '—')}</div>
-              <div><strong>Email:</strong> ${escapeHtml(investor.email || '—')}</div>
-              <div><strong>PAN / Tax ID:</strong> ${escapeHtml(investor.panNumber || '—')}</div>
-              <div><strong>Share %:</strong> ${investor.sharePercentage ? `${investor.sharePercentage}%` : 'Dynamic'}</div>
-              <div><strong>Joined Date:</strong> ${investor.joinedDate.toISOString().slice(0, 10)}</div>
-              <div><strong>Bank / UPI:</strong> ${escapeHtml(investor.bankDetails || '—')}</div>
-            </div>
-          </div>
-
-          <div class="summary">
-            <div>
-              <div class="label">Total Capital Injected</div>
-              <div class="value" style="color: #1baf7a;">₹${investor.totalInvested.toLocaleString('en-IN')}</div>
-            </div>
-            <div>
-              <div class="label">Total Returns Paid</div>
-              <div class="value" style="color: #2a78d6;">₹${investor.totalPayouts.toLocaleString('en-IN')}</div>
-            </div>
-            <div>
-              <div class="label">Net Current Capital</div>
-              <div class="value">₹${investor.currentBalance.toLocaleString('en-IN')}</div>
-            </div>
-            <div>
-              <div class="label">Total ROI</div>
-              <div class="value" style="color: #6250d6;">${investor.roi}%</div>
-            </div>
-          </div>
-
-          <h3 style="font-size: 14px; margin: 18px 0 8px 0; color: #80011f;">Transaction History</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Type</th>
-                <th style="text-align: right;">Amount</th>
-                <th>Mode</th>
-                <th>Reference</th>
-                <th>Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows || '<tr><td colspan="6" style="text-align: center; color: #6b7280; padding: 18px;">No transactions recorded yet.</td></tr>'}
-            </tbody>
-          </table>
-
-          ${renderGeneratedFooter(investor.transactions.length, 'transaction')}
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Investors & Finance</title>
+      <style>${REPORT_PDF_STYLES}</style></head><body>
+      ${renderReportHeader('Investors & Finance Report')}
+      <div class="body">
+        <p style="font-size:12px;color:#6b7280;margin:0 0 12px">Payments in period: <strong style="color:#80011f">${escapeHtml(periodText)}</strong>. Balances are as of today.</p>
+        <div class="summary">
+          <div><div class="label">Total received</div><div class="value">${rupees(t.principalReceived)}</div><div style="font-size:10px;color:#6b7280">Bank ${rupees(t.fromBanks)} · Investors ${rupees(t.fromInvestors)}</div></div>
+          <div><div class="label">Principal repaid</div><div class="value">${rupees(t.principalRepaid)}</div></div>
+          <div><div class="label">Principal left</div><div class="value" style="color:#b91c1c">${rupees(t.principalLeft)}</div></div>
+          <div><div class="label">Interest paid</div><div class="value">${rupees(t.interestPaid)}</div><div style="font-size:10px;color:#6b7280">Investor interest due now ${rupees(t.investorInterestLeft)}</div></div>
         </div>
-      </body>
-      </html>
-    `;
-
+        <p style="font-size:11px;margin:4px 0 14px">In this period: received ${rupees(t.period.received)} · interest paid ${rupees(t.period.interestPaid)} · principal repaid ${rupees(t.period.principalRepaid)} · ${t.active} active, ${t.settled} settled.</p>
+        <table><thead><tr><th>Name</th><th>Status</th><th style="text-align:right">Received</th><th style="text-align:right">Principal repaid</th><th style="text-align:right">Principal left</th><th style="text-align:right">Interest paid</th><th style="text-align:right">Interest left</th></tr></thead>
+        <tbody>${rowHtml || '<tr><td colspan="7" style="text-align:center;color:#6b7280;padding:16px">No investors or bank finance yet.</td></tr>'}</tbody></table>
+        <h3 style="font-size:13px;margin:20px 0 8px;color:#80011f">Payment history</h3>
+        <table><thead><tr><th>Date</th><th>Name</th><th>Entry</th><th>In/Out</th><th style="text-align:right">Amount</th><th>Mode</th><th>Ref No</th></tr></thead>
+        <tbody>${historyHtml || '<tr><td colspan="7" style="text-align:center;color:#6b7280;padding:16px">No payments in this period.</td></tr>'}</tbody></table>
+        ${renderGeneratedFooter(r.history.length, 'payment')}
+      </div></body></html>`;
     return this.pdf.renderHtmlToPdf(html);
   }
 
-  async generatePnlPdf(params: { from?: string; to?: string; periodLabel?: string }): Promise<Buffer> {
-    const pnl = await this.calculatePnl(params);
-    const periodDisplay = params.periodLabel || (params.from && params.to ? `${params.from} to ${params.to}` : 'All Time');
+  async generateStatementPdf(investorId: string): Promise<Buffer> {
+    const inv = await this.findOne(investorId);
+    const s = inv.summary;
+    const bank = inv.kind === 'BANK';
+    const rows = inv.transactions
+      .map(
+        (tx) => `<tr>
+        <td>${ymd(tx.date)}</td>
+        <td>${escapeHtml(tx.label)}${tx.split ? `<br/><span style="color:#6b7280;font-size:10px">Interest ${rupees(tx.split.interest)} + Principal ${rupees(tx.split.principal)}</span>` : ''}</td>
+        <td style="text-align:right;font-weight:600">${rupees(tx.amount)}</td>
+        <td>${escapeHtml(tx.paymentMode || '-')}</td>
+        <td>${escapeHtml(tx.reference || '-')}</td>
+        <td>${escapeHtml(tx.notes || '-')}</td>
+      </tr>`,
+      )
+      .join('');
+    const terms = bank
+      ? `${inv.annualRate ?? 0}% per year · EMI ${rupees(s.emi?.amount ?? 0)} × ${inv.tenureMonths ?? '-'} months${inv.emiStartDate ? ` from ${ymd(inv.emiStartDate)}` : ''}`
+      : `${inv.monthlyRate ?? 0}% per month on the principal left`;
 
-    const investorRows = pnl.investors.map((inv) => `
-      <tr>
-        <td style="font-weight: 600;">${escapeHtml(inv.name)}</td>
-        <td>₹${inv.activeCapital.toLocaleString('en-IN')}</td>
-        <td style="text-align: center;">
-          <span style="background: #eef2ff; color: #4338ca; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px;">
-            ${inv.sharePercentage}% ${inv.isDynamicShare ? '(Dynamic)' : '(Fixed)'}
-          </span>
-        </td>
-        <td style="text-align: right; font-weight: 600; color: #166534;">₹${inv.allocatedProfit.toLocaleString('en-IN')}</td>
-        <td style="text-align: right; color: #2563eb;">₹${inv.payoutsInPeriod.toLocaleString('en-IN')}</td>
-        <td style="text-align: right; font-weight: 700; color: ${inv.balanceToDistribute > 0 ? '#b91c1c' : '#166534'};">
-          ₹${inv.balanceToDistribute.toLocaleString('en-IN')}
-        </td>
-      </tr>
-    `).join('');
-
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>Company Profit &amp; Loss &amp; Investor Statement - ${escapeHtml(periodDisplay)}</title>
-        <style>
-          ${REPORT_PDF_STYLES}
-          .pnl-header-card {
-            border: 1px solid #e3e1d9;
-            background: #faf9f6;
-            border-radius: 8px;
-            padding: 12px 16px;
-            margin-bottom: 16px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-          }
-          .kpi-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 12px;
-            margin-bottom: 20px;
-          }
-          .kpi-card {
-            border: 1px solid #e5e7eb;
-            border-radius: 8px;
-            padding: 12px 14px;
-            background: #ffffff;
-          }
-          .kpi-card.green { border-left: 4px solid #16a34a; }
-          .kpi-card.orange { border-left: 4px solid #ea580c; }
-          .kpi-card.blue { border-left: 4px solid #2563eb; }
-          .kpi-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; }
-          .kpi-val { font-size: 18px; font-weight: 800; margin: 3px 0 6px; }
-          .kpi-sub { font-size: 10.5px; color: #4b5563; line-height: 1.4; }
-        </style>
-      </head>
-      <body>
-        ${renderReportHeader('Company Profit & Loss & Investor Statement')}
-        <div class="body">
-          <div class="pnl-header-card">
-            <div>
-              <span style="font-size: 11px; color: #6b7280; text-transform: uppercase; font-weight: 700;">Calculation Period:</span>
-              <strong style="font-size: 13px; color: #80011f; margin-left: 6px;">${escapeHtml(periodDisplay)}</strong>
-              ${pnl.period.from && pnl.period.to ? `<div style="font-size: 10.5px; color: #6b7280; margin-top: 2px;">Dates: ${pnl.period.from} to ${pnl.period.to}</div>` : ''}
-            </div>
-            <div style="text-align: right; font-size: 11px; color: #6b7280;">
-              <div>Generated: <strong>${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</strong></div>
-              <div>Status: <span style="color: #16a34a; font-weight: 700;">AUDITED / LIVE</span></div>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-card green">
-              <div class="kpi-label">Total Revenue (Money In)</div>
-              <div class="kpi-val" style="color: #166534;">₹${pnl.revenue.total.toLocaleString('en-IN')}</div>
-              <div class="kpi-sub">
-                Retail Sales: ₹${pnl.revenue.retail.toLocaleString('en-IN')}<br/>
-                Wholesale (Party): ₹${pnl.revenue.wholesale.toLocaleString('en-IN')}
-              </div>
-            </div>
-
-            <div class="kpi-card orange">
-              <div class="kpi-label">Total Costs &amp; Expenses (Money Out)</div>
-              <div class="kpi-val" style="color: #c2410c;">₹${pnl.costs.total.toLocaleString('en-IN')}</div>
-              <div class="kpi-sub">
-                Materials: ₹${pnl.costs.materials.toLocaleString('en-IN')}<br/>
-                Labour / Wages: ₹${pnl.costs.labour.toLocaleString('en-IN')}<br/>
-                Operating Expenses: ₹${pnl.costs.expenses.toLocaleString('en-IN')}
-              </div>
-            </div>
-
-            <div class="kpi-card blue">
-              <div class="kpi-label">Net Company Profit</div>
-              <div class="kpi-val" style="color: ${pnl.companyNetProfit >= 0 ? '#1e40af' : '#b91c1c'};">₹${pnl.companyNetProfit.toLocaleString('en-IN')}</div>
-              <div class="kpi-sub">
-                Profit Margin: <strong>${pnl.profitMargin}%</strong><br/>
-                Total Investors Share: ₹${pnl.totalAllocatedProfit.toLocaleString('en-IN')}<br/>
-                Retained by Company: ₹${pnl.retainedCompanyProfit.toLocaleString('en-IN')}
-              </div>
-            </div>
-          </div>
-
-          <h3 style="font-size: 13px; margin: 18px 0 8px 0; color: #80011f; text-transform: uppercase; letter-spacing: 0.5px;">
-            Investor Profit &amp; Loss Distribution Matrix
-          </h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Investor Name</th>
-                <th>Active Capital</th>
-                <th style="text-align: center;">Share %</th>
-                <th style="text-align: right;">Calculated Profit</th>
-                <th style="text-align: right;">Paid in Period</th>
-                <th style="text-align: right;">Balance to Pay</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${investorRows || '<tr><td colspan="6" style="text-align: center; color: #6b7280; padding: 18px;">No active investors registered in this calculation period.</td></tr>'}
-            </tbody>
-            <tfoot>
-              <tr style="background: #f9fafb; font-weight: 700; border-top: 2px solid #e5e7eb;">
-                <td>Total Active Investors (${pnl.investors.length})</td>
-                <td>₹${pnl.totalActiveCapital.toLocaleString('en-IN')}</td>
-                <td style="text-align: center;">—</td>
-                <td style="text-align: right; color: #166534;">₹${pnl.totalAllocatedProfit.toLocaleString('en-IN')}</td>
-                <td style="text-align: right; color: #2563eb;">₹${pnl.totalPayoutsInPeriod.toLocaleString('en-IN')}</td>
-                <td style="text-align: right; color: #80011f;">₹${(pnl.totalAllocatedProfit - pnl.totalPayoutsInPeriod).toLocaleString('en-IN')}</td>
-              </tr>
-            </tfoot>
-          </table>
-
-          ${renderGeneratedFooter(pnl.investors.length, 'investor record')}
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Statement - ${escapeHtml(inv.name)}</title>
+      <style>${REPORT_PDF_STYLES}
+        .card { border:1px solid #e3e1d9; background:#faf9f6; border-radius:8px; padding:12px 16px; margin-bottom:16px; font-size:12px; display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+      </style></head><body>
+      ${renderReportHeader(`${bank ? 'Bank Finance' : 'Investor'} Statement: ${inv.name}`)}
+      <div class="body">
+        <div class="card">
+          <div><strong>Name:</strong> ${escapeHtml(inv.name)}</div>
+          <div><strong>Status:</strong> ${inv.completed ? `Settled${inv.settledAt ? ` on ${ymd(inv.settledAt)}` : ''}` : 'Active'}</div>
+          <div><strong>Terms:</strong> ${escapeHtml(terms)}</div>
+          <div><strong>Started:</strong> ${ymd(inv.joinedDate)}</div>
+          ${inv.phone ? `<div><strong>Phone:</strong> ${escapeHtml(inv.phone)}</div>` : ''}
+          ${inv.bankDetails ? `<div><strong>Bank / UPI:</strong> ${escapeHtml(inv.bankDetails)}</div>` : ''}
         </div>
-      </body>
-      </html>
-    `;
-
+        <div class="summary">
+          <div><div class="label">Principal received</div><div class="value">${rupees(s.principalReceived)}</div></div>
+          <div><div class="label">Principal repaid</div><div class="value">${rupees(s.principalRepaid)}</div></div>
+          <div><div class="label">Principal left</div><div class="value" style="color:#b91c1c">${rupees(s.principalLeft)}</div></div>
+          <div><div class="label">Interest paid</div><div class="value">${rupees(s.interestPaid)}</div></div>
+          <div><div class="label">${bank ? 'Interest in future EMIs' : 'Interest due now'}</div><div class="value">${rupees(Math.max(0, s.interestLeft))}</div></div>
+        </div>
+        <h3 style="font-size:14px;margin:18px 0 8px;color:#80011f">Entries</h3>
+        <table><thead><tr><th>Date</th><th>Entry</th><th style="text-align:right">Amount</th><th>Mode</th><th>Ref No</th><th>Notes</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:16px">No entries yet.</td></tr>'}</tbody></table>
+        ${renderGeneratedFooter(inv.transactions.length, 'entry')}
+      </div></body></html>`;
     return this.pdf.renderHtmlToPdf(html);
   }
 }

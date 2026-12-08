@@ -1,9 +1,12 @@
 import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
+/** PAYOUT (old profit-share payouts) is kept in the database but can no longer be entered. */
 export enum InvestorTransactionTypeDto {
   INVESTMENT = 'INVESTMENT',
-  PAYOUT = 'PAYOUT',
+  INTEREST = 'INTEREST',
+  PRINCIPAL = 'PRINCIPAL',
+  EMI = 'EMI',
 }
 
 export class CreateInvestorTransactionDto {
@@ -31,11 +34,4 @@ export class CreateInvestorTransactionDto {
   @IsString()
   @IsOptional()
   notes?: string;
-
-  @IsOptional()
-  periodFrom?: string | Date;
-
-  @IsOptional()
-  periodTo?: string | Date;
 }
-

@@ -1,7 +1,12 @@
-import { IsEmail, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateInvestorDto {
+  /** INVESTOR = a person lending at a monthly rate; BANK = bank finance repaid by EMI. */
+  @IsIn(['INVESTOR', 'BANK'])
+  @IsOptional()
+  kind?: 'INVESTOR' | 'BANK';
+
   @IsString()
   @IsNotEmpty()
   name: string;
@@ -26,22 +31,40 @@ export class CreateInvestorDto {
   @IsOptional()
   bankDetails?: string;
 
+  /** INVESTOR: interest % per month. */
   @IsNumber()
   @Min(0)
   @Max(100)
   @IsOptional()
   @Type(() => Number)
-  sharePercentage?: number;
+  monthlyRate?: number | null;
 
+  /** BANK: interest % per year. */
   @IsNumber()
   @Min(0)
+  @Max(100)
   @IsOptional()
   @Type(() => Number)
-  expectedRoi?: number;
+  annualRate?: number | null;
 
-  @IsString()
+  /** BANK: number of EMIs. */
+  @IsInt()
+  @Min(1)
+  @Max(600)
   @IsOptional()
-  status?: 'ACTIVE' | 'INACTIVE';
+  @Type(() => Number)
+  tenureMonths?: number | null;
+
+  /** BANK: EMI amount. Worked out from amount, rate and months when left empty. */
+  @IsNumber()
+  @Min(0.01)
+  @IsOptional()
+  @Type(() => Number)
+  emiAmount?: number | null;
+
+  /** BANK: date of the first EMI. */
+  @IsOptional()
+  emiStartDate?: string | null;
 
   @IsOptional()
   joinedDate?: string | Date;
@@ -50,7 +73,7 @@ export class CreateInvestorDto {
   @IsOptional()
   notes?: string;
 
-  // Optional: create initial capital investment at the same time
+  /** Principal received on the joining date (recorded as the first "money received" entry). */
   @IsNumber()
   @Min(0.01)
   @IsOptional()
@@ -65,4 +88,3 @@ export class CreateInvestorDto {
   @IsOptional()
   initialReference?: string;
 }
-

@@ -10,6 +10,7 @@ import { RoleGate } from '@/components/RoleGate';
 import { InlineLoader } from '@/components/PageLoader';
 import { StatusBadge } from '@/components/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/format';
+import { InvestorsReport } from '@/components/investors/InvestorsReport';
 import type { DeliveryStatus } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
@@ -482,6 +483,8 @@ function ReportsContent() {
           </p>
         </>
       )}
+
+      <InvestorsReport range={range} periodLabel={periodKey === 'all' ? 'All time' : periodText} />
     </div>
   );
 }

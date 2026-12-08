@@ -15,6 +15,8 @@ const SOURCE_ENDPOINT: Record<PaymentSource, string> = {
   SUPPLIER: '/suppliers',
   CARPENTER: '/carpenters',
   EXPENSE: '/expenses',
+  INVESTOR: '/investors',
+  BANK_FINANCE: '/investors',
 };
 
 const SOURCE_LINK: Record<PaymentSource, string> = {
@@ -23,6 +25,8 @@ const SOURCE_LINK: Record<PaymentSource, string> = {
   SUPPLIER: '/suppliers',
   CARPENTER: '/carpenters',
   EXPENSE: '/expenses',
+  INVESTOR: '/investors',
+  BANK_FINANCE: '/investors',
 };
 
 // Clicking a payment row opens this - fetches the full record behind that

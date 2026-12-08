@@ -759,7 +759,7 @@ export interface Purchase {
 
 // --- Unified payments & reports ---------------------------------------------
 
-export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE';
+export type PaymentSource = 'CUSTOMER_ORDER' | 'PARTY_ORDER' | 'SUPPLIER' | 'CARPENTER' | 'EXPENSE' | 'INVESTOR' | 'BANK_FINANCE';
 
 export interface UnifiedPayment {
   id: string;
@@ -771,6 +771,8 @@ export interface UnifiedPayment {
   relatedName: string;
   relatedId: string;
   direction: 'IN' | 'OUT';
+  /** Investor and bank entries only. */
+  entryType?: InvestorTransactionType;
 }
 
 export interface UnifiedPaymentsResponse {
@@ -1142,47 +1144,64 @@ export interface ExpenseMonthly {
 }
 
 // ---------------------------------------------------------------------------
-// Investor Management & Profit Sharing
+// Investors & Bank Finance (principal + interest)
 // ---------------------------------------------------------------------------
 
-export type InvestorTransactionType = 'INVESTMENT' | 'PAYOUT';
+/** PAYOUT = old profit-share payout, counted as interest paid. */
+export type InvestorTransactionType = 'INVESTMENT' | 'PAYOUT' | 'INTEREST' | 'PRINCIPAL' | 'EMI';
+export type InvestmentKind = 'INVESTOR' | 'BANK';
 
 export interface InvestorTransaction {
   id: string;
   investorId: string;
   type: InvestorTransactionType;
+  label?: string;
+  split?: { interest: number; principal: number } | null;
   date: string;
   amount: number;
   paymentMode?: string | null;
   reference?: string | null;
   notes?: string | null;
-  periodFrom?: string | null;
-  periodTo?: string | null;
   createdById?: string | null;
   createdBy?: { id: string; name: string; email?: string } | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface InvestorSummary {
+  principalReceived: number;
+  principalRepaid: number;
+  principalLeft: number;
+  interestDue: number;
+  interestPaid: number;
+  /** Investor: interest due now (negative = paid ahead). Bank: interest inside the EMIs still to come. */
+  interestLeft: number;
+  /** Investor: one month's interest now. Bank: the EMI. */
+  monthlyPayment: number;
+  emi: null | { amount: number; paid: number; tenure: number | null; left: number | null; nextDate: string | null; overdue: number };
+  canSettle: boolean;
+}
+
 export interface Investor {
   id: string;
+  kind: InvestmentKind;
   name: string;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
   panNumber?: string | null;
   bankDetails?: string | null;
-  sharePercentage?: number | null;
-  expectedRoi?: number | null;
-  status: 'ACTIVE' | 'INACTIVE';
+  monthlyRate?: number | null;
+  annualRate?: number | null;
+  tenureMonths?: number | null;
+  emiAmount?: number | null;
+  emiStartDate?: string | null;
+  status: 'ACTIVE' | 'SETTLED' | 'INACTIVE';
+  completed: boolean;
+  settledAt?: string | null;
   joinedDate: string;
   notes?: string | null;
-  totalInvested: number;
-  totalPayouts: number;
-  currentBalance: number;
-  roi: number;
-  effectiveSharePercentage?: number;
-  isDynamicShare?: boolean;
+  summary: InvestorSummary;
   transactionsCount?: number;
   transactions?: InvestorTransaction[];
   createdAt: string;
@@ -1201,39 +1220,4 @@ export interface InvestorStats {
   lifetimeCompanyNetProfit: number;
 }
 
-export interface InvestorPnlBreakdown {
-  id: string;
-  name: string;
-  phone?: string | null;
-  totalInvested: number;
-  activeCapital: number;
-  sharePercentage: number;
-  isDynamicShare: boolean;
-  allocatedProfit: number;
-  payoutsInPeriod: number;
-  balanceToDistribute: number;
-  allTimePayouts: number;
-}
-
-export interface InvestorPnlCalculation {
-  period: { from: string | null; to: string | null };
-  revenue: {
-    retail: number;
-    wholesale: number;
-    total: number;
-  };
-  costs: {
-    materials: number;
-    labour: number;
-    expenses: number;
-    total: number;
-  };
-  companyNetProfit: number;
-  profitMargin: number;
-  totalActiveCapital: number;
-  totalAllocatedProfit: number;
-  totalPayoutsInPeriod: number;
-  retainedCompanyProfit: number;
-  investors: InvestorPnlBreakdown[];
-}
 

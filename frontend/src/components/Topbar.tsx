@@ -33,7 +33,7 @@ const TITLES: Record<string, { title: string; crumb: string }> = {
   '/carpenters': { title: 'Production', crumb: 'Production › Carpenter Work' },
   '/payments': { title: 'Payments', crumb: 'Payments' },
   '/expenses': { title: 'Expenses', crumb: 'Expenses' },
-  '/investors': { title: 'Investors', crumb: 'Investors › Profit & Payments' },
+  '/investors': { title: 'Investors', crumb: 'Investors › Principal & Interest' },
   '/reports': { title: 'Reports', crumb: 'Reports' },
   '/users': { title: 'Users', crumb: 'Users & Roles › Users' },
   '/audit-log': { title: 'Audit Log', crumb: 'Users & Roles › Audit Log' },
@@ -112,9 +112,9 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
       {/* Live Sensex / Profit & Loss Ticker */}
       {isManagement && sensex && (
         <Link
-          href="/investors"
+          href="/reports"
           className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all text-xs group shrink-0 shadow-2xs"
-          title={`Live P&L this month. Revenue: ${formatCurrency(sensex.monthRevenue)} | Costs: ${formatCurrency(sensex.monthCosts)}. Click to open Investors & P&L.`}
+          title={`Live P&L this month. Revenue: ${formatCurrency(sensex.monthRevenue)} | Costs: ${formatCurrency(sensex.monthCosts)}. Click to open Reports.`}
         >
           <span className="relative flex h-2 w-2">
             <span
