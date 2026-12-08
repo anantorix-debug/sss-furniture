@@ -2,27 +2,21 @@
 
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
-import { IndianRupee, ShoppingCart, Hammer, ShieldCheck, Info, Check } from 'lucide-react';
+import { Info, Check } from 'lucide-react';
 import { useAuth, ApiError } from '@/context/AuthContext';
 import { PasswordInput } from '@/components/PasswordInput';
 
-const FEATURES = [
-  { icon: IndianRupee, text: 'Customer & party orders as separate channels' },
-  { icon: ShoppingCart, text: 'Supplier purchase & payment ledgers' },
-  { icon: Hammer, text: 'Carpenter work assignment with WhatsApp alerts' },
-  { icon: ShieldCheck, text: 'Superadmin, Admin and Employee access control' },
-];
 
-// Transparent logo, no box: white on the maroon panel, original dark colours on light backgrounds.
+// Transparent logo, no box: the white file on the maroon panel, the dark file on light backgrounds.
 function Logo({ className = '', onDark = false }: { className?: string; onDark?: boolean }) {
   return (
     <Image
-      src="/brand/sakthi-vinayaga.png"
+      src={onDark ? '/brand/sakthi-vinayaga-white.png' : '/brand/sakthi-vinayaga.png'}
       alt="Sakthi Vinayaga Industries"
       width={4154}
       height={1279}
       priority
-      className={`h-auto w-full ${onDark ? 'brightness-0 invert drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)]' : ''} ${className}`}
+      className={`h-auto w-full ${onDark ? 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)]' : ''} ${className}`}
     />
   );
 }
@@ -115,16 +109,6 @@ export default function LoginPage() {
             <p className="max-w-[320px] text-white/65 text-[13px] leading-relaxed">
               From customer order to production, delivery and final payment - every spreadsheet, replaced in one place.
             </p>
-            <div className="mx-auto w-fit space-y-3 pt-1 text-left">
-              {FEATURES.map((f) => (
-                <div key={f.text} className="flex items-center gap-3">
-                  <div className="h-8 w-8 rounded-xl bg-white/10 ring-1 ring-white/15 flex items-center justify-center text-brand-400 shrink-0">
-                    <f.icon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <p className="text-white/85 text-[13px]">{f.text}</p>
-                </div>
-              ))}
-            </div>
           </div>
 
           <p className="relative text-center text-white/40 text-[11px]">&copy; {new Date().getFullYear()} Sakthi Vinayaga Industries &middot; v1.0</p>
