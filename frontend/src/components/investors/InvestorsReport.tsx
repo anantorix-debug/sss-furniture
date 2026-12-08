@@ -31,6 +31,8 @@ interface InvestorsReportData {
     interestDue: number;
     interestPaid: number;
     investorInterestLeft: number;
+    dueNow: number;
+    bankDueNow: number;
     bankInterestLeft: number;
     active: number;
     settled: number;
@@ -97,8 +99,8 @@ export function InvestorsReport({ range, periodLabel }: { range: { from: string;
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
             <Figure label="Total received" value={t.principalReceived} sub={`Bank ${formatCurrency(t.fromBanks)} · Investors ${formatCurrency(t.fromInvestors)}`} />
             <Figure label="Principal repaid" value={t.principalRepaid} sub={`Left to repay ${formatCurrency(t.principalLeft)}`} />
-            <Figure label="Interest paid" value={t.interestPaid} sub={`Investor interest due now ${formatCurrency(t.investorInterestLeft)}`} />
-            <Figure label="Bank interest to come" value={t.bankInterestLeft} sub={`${t.active} active · ${t.settled} settled`} />
+            <Figure label="Due now" value={t.dueNow} sub={`Bank EMIs ${formatCurrency(t.bankDueNow)} · Investor interest ${formatCurrency(t.investorInterestLeft)}`} />
+            <Figure label="Interest paid" value={t.interestPaid} sub={`Bank interest still to come ${formatCurrency(t.bankInterestLeft)} · ${t.active} active, ${t.settled} settled`} />
           </div>
 
           <p className="text-sm rounded-lg bg-brand-50/70 px-3 py-2">
@@ -117,12 +119,13 @@ export function InvestorsReport({ range, periodLabel }: { range: { from: string;
                   <th className="!text-right">Principal Left</th>
                   <th className="!text-right">Interest Paid</th>
                   <th className="!text-right">Interest Left</th>
+                  <th className="!text-right">Due Now</th>
                 </tr>
               </thead>
               <tbody>
                 {data.rows.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="text-center text-brand-400 py-6">No investors or bank finance yet.</td>
+                    <td colSpan={8} className="text-center text-brand-400 py-6">No investors or bank finance yet.</td>
                   </tr>
                 )}
                 {data.rows.map((r) => (
@@ -154,6 +157,14 @@ export function InvestorsReport({ range, periodLabel }: { range: { from: string;
                         '-'
                       ) : (
                         formatCurrency(Math.max(0, r.interestLeft))
+                      )}
+                    </td>
+                    <td className={`text-right whitespace-nowrap font-semibold ${r.status === 'ACTIVE' && r.dueNow.total > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
+                      {r.status === 'ACTIVE' ? formatCurrency(r.dueNow.total) : '-'}
+                      {r.kind === 'BANK' && r.status === 'ACTIVE' && r.dueNow.total > 0 && (
+                        <p className="text-xs font-normal">
+                          Int {formatCurrency(r.dueNow.interest)} + Prin {formatCurrency(r.dueNow.principal)}
+                        </p>
                       )}
                     </td>
                   </tr>

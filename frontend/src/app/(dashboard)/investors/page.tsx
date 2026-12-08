@@ -33,9 +33,9 @@ const nextMonth = (from: string) => {
   return iso(d);
 };
 
-function emiFor(principal: number, annualRate: number, months: number) {
+function emiFor(principal: number, monthlyRate: number, months: number) {
   if (!(principal > 0) || !(months > 0)) return 0;
-  const r = annualRate / 1200;
+  const r = monthlyRate / 100;
   if (r === 0) return Math.round((principal / months) * 100) / 100;
   const f = Math.pow(1 + r, months);
   return Math.round(((principal * r * f) / (f - 1)) * 100) / 100;
@@ -43,7 +43,7 @@ function emiFor(principal: number, annualRate: number, months: number) {
 
 const terms = (inv: Investor) =>
   inv.kind === 'BANK'
-    ? `${inv.annualRate ?? 0}% / year · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}`
+    ? `${inv.monthlyRate ?? 0}% / month · EMI ${formatCurrency(inv.summary.emi?.amount ?? 0)}`
     : `${inv.monthlyRate ?? 0}% / month`;
 
 type PayTarget = { investorId: string; type?: InvestorTransactionType; entry?: InvestorTransaction };
@@ -67,7 +67,7 @@ export default function InvestorsPage() {
   const sum = (rows: Investor[], pick: (i: Investor) => number) => rows.reduce((t, i) => t + pick(i), 0);
   const banks = running.filter((i) => i.kind === 'BANK');
   const people = running.filter((i) => i.kind === 'INVESTOR');
-  const overdueEmis = sum(banks, (i) => i.summary.emi?.overdue ?? 0);
+  const bankDue = sum(banks, (i) => i.summary.dueNow.total);
 
   async function downloadStatement(inv: Investor) {
     try {
@@ -141,8 +141,8 @@ export default function InvestorsPage() {
           <StatCard
             label="Bank EMIs per Month"
             value={all ? formatCurrency(sum(banks, (i) => (i.summary.principalLeft > 0 ? i.summary.emi?.amount ?? 0 : 0))) : '-'}
-            sub={overdueEmis > 0 ? `${overdueEmis} EMI${overdueEmis === 1 ? '' : 's'} overdue` : `${banks.length} bank loan${banks.length === 1 ? '' : 's'} running`}
-            accent={overdueEmis > 0 ? 'warning' : undefined}
+            sub={bankDue > 0 ? `${formatCurrency(bankDue)} due now (incl. carried forward)` : `${banks.length} bank loan${banks.length === 1 ? '' : 's'} running, nothing due`}
+            accent={bankDue > 0 ? 'warning' : undefined}
           />
         </div>
 
@@ -221,23 +221,30 @@ export default function InvestorsPage() {
                     <td className="text-right whitespace-nowrap">
                       {bank ? (
                         <>
-                          <p className="font-semibold">
+                          {!inv.completed && s.dueNow.total > 0 ? (
+                            <>
+                              <p className="font-semibold text-red-700">{formatCurrency(s.dueNow.total)} due now</p>
+                              <p className="text-xs text-red-700">
+                                Interest {formatCurrency(s.dueNow.interest)} + Principal {formatCurrency(s.dueNow.principal)}
+                                {(s.emi?.overdue ?? 0) > 1 ? ` · ${s.emi!.overdue} months` : ''}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="font-semibold text-brand-500">{inv.completed ? '-' : 'Nothing due'}</p>
+                          )}
+                          <p className="text-xs text-brand-500">
                             {s.emi?.paid ?? 0}
                             {s.emi?.tenure ? ` / ${s.emi.tenure}` : ''} EMIs paid
+                            {s.emi?.nextDate && !inv.completed ? ` · next ${formatDate(s.emi.nextDate)}` : ''}
                           </p>
-                          {s.emi?.overdue ? (
-                            <p className="text-xs font-semibold text-red-700">{s.emi.overdue} overdue</p>
-                          ) : s.emi?.nextDate && !inv.completed ? (
-                            <p className="text-xs text-brand-500">Next {formatDate(s.emi.nextDate)}</p>
-                          ) : null}
-                          {s.interestLeft > 0 && !inv.completed && <p className="text-xs text-brand-500">{formatCurrency(s.interestLeft)} interest to come</p>}
+                          {s.advance > 0 && <p className="text-xs text-emerald-700">{formatCurrency(s.advance)} paid in advance</p>}
                         </>
                       ) : inv.completed ? (
                         <span className="text-brand-500">-</span>
                       ) : (
                         <>
-                          <p className={`font-semibold ${s.interestLeft > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                            {s.interestLeft < 0 ? `${formatCurrency(-s.interestLeft)} paid ahead` : `${formatCurrency(s.interestLeft)} due`}
+                          <p className={`font-semibold ${s.interestLeft > 0 ? 'text-amber-700' : s.interestLeft < 0 ? 'text-emerald-700' : 'text-brand-500'}`}>
+                            {s.interestLeft > 0 ? `${formatCurrency(s.interestLeft)} due` : s.interestLeft < 0 ? `${formatCurrency(-s.interestLeft)} paid ahead` : 'Nothing due'}
                           </p>
                           <p className="text-xs text-brand-500">{formatCurrency(s.monthlyPayment)} / month</p>
                         </>
@@ -368,7 +375,6 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
   const [mode, setMode] = useState('');
   const [reference, setReference] = useState('');
   const [monthlyRate, setMonthlyRate] = useState(investor?.monthlyRate != null ? String(investor.monthlyRate) : '');
-  const [annualRate, setAnnualRate] = useState(investor?.annualRate != null ? String(investor.annualRate) : '');
   const [tenure, setTenure] = useState(investor?.tenureMonths != null ? String(investor.tenureMonths) : '');
   const [emi, setEmi] = useState(investor?.emiAmount != null ? String(investor.emiAmount) : '');
   const [emiStart, setEmiStart] = useState(investor?.emiStartDate ? investor.emiStartDate.slice(0, 10) : '');
@@ -381,14 +387,14 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
   const bank = kind === 'BANK';
 
   const loanAmount = isEdit ? investor!.summary.principalReceived : Number(amount);
-  const autoEmi = emiFor(loanAmount, Number(annualRate), Number(tenure));
+  const autoEmi = emiFor(loanAmount, Number(monthlyRate), Number(tenure));
   const modeValue = mode || modes?.find((m) => m.name.toUpperCase() === 'UPI-HDFC')?.name || modes?.[0]?.name || '';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) return toast.error(bank ? 'Enter the bank name' : 'Enter the investor name');
-    if (bank && (annualRate === '' || !(Number(tenure) > 0))) return toast.error('Enter the interest % per year and the number of EMIs');
-    if (!bank && monthlyRate === '') return toast.error('Enter the interest % per month (0 if none)');
+    if (monthlyRate === '') return toast.error('Enter the interest % per month (0 if none)');
+    if (bank && !(Number(tenure) > 0)) return toast.error('Enter the number of EMIs');
     setSaving(true);
     const payload: Record<string, unknown> = {
       kind,
@@ -402,7 +408,7 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
       joinedDate,
       ...(bank
         ? {
-            annualRate: Number(annualRate),
+            monthlyRate: Number(monthlyRate),
             tenureMonths: Number(tenure),
             emiAmount: emi ? Number(emi) : isEdit ? null : undefined,
             emiStartDate: emiStart || nextMonth(joinedDate),
@@ -482,17 +488,17 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
 
         {bank ? (
           <div className="rounded-lg border border-brand-100 p-3 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:items-end">
               <div>
-                <label className="label" htmlFor="inv-arate">Interest % per year *</label>
-                <input id="inv-arate" type="number" step="0.001" min="0" max="100" className="input w-full" value={annualRate} onChange={(e) => setAnnualRate(e.target.value)} placeholder="e.g. 12" />
+                <label className="label whitespace-nowrap" htmlFor="inv-brate">Interest % / month *</label>
+                <input id="inv-brate" type="number" step="0.001" min="0" max="100" className="input w-full" value={monthlyRate} onChange={(e) => setMonthlyRate(e.target.value)} placeholder="e.g. 1" />
               </div>
               <div>
-                <label className="label" htmlFor="inv-tenure">Number of EMIs *</label>
+                <label className="label whitespace-nowrap" htmlFor="inv-tenure">No. of EMIs *</label>
                 <input id="inv-tenure" type="number" step="1" min="1" max="600" className="input w-full" value={tenure} onChange={(e) => setTenure(e.target.value)} placeholder="e.g. 36" />
               </div>
               <div>
-                <label className="label" htmlFor="inv-emistart">First EMI date</label>
+                <label className="label whitespace-nowrap" htmlFor="inv-emistart">First EMI date</label>
                 <input id="inv-emistart" type="date" className="input w-full" value={emiStart || nextMonth(joinedDate)} onChange={(e) => setEmiStart(e.target.value)} />
               </div>
             </div>
@@ -508,7 +514,10 @@ function InvestorForm({ investor, onClose }: { investor: Investor | null; onClos
                 onChange={(e) => setEmi(e.target.value)}
                 placeholder={autoEmi > 0 ? `${autoEmi} (worked out)` : 'Worked out from amount, rate and EMIs'}
               />
-              <p className="text-xs text-brand-500 mt-1">Leave empty to use the worked-out EMI{autoEmi > 0 ? ` of ${formatCurrency(autoEmi)}` : ''}, or enter the EMI from the bank letter.</p>
+              <p className="text-xs text-brand-500 mt-1">
+                Leave empty to use the worked-out EMI{autoEmi > 0 ? ` of ${formatCurrency(autoEmi)}` : ''}, or enter the EMI from the bank letter. If an EMI is not paid, its
+                interest and principal carry forward to the next month.
+              </p>
             </div>
           </div>
         ) : (
@@ -601,6 +610,12 @@ function HistoryModal({
             <span>Principal repaid <strong>{formatCurrency(s.principalRepaid)}</strong></span>
             <span>Principal left <strong className="text-amber-700">{formatCurrency(s.principalLeft)}</strong></span>
             <span>Interest paid <strong>{formatCurrency(s.interestPaid)}</strong></span>
+            {!inv.completed && s.dueNow.total > 0 && (
+              <span className="text-red-700">
+                Due now <strong>{formatCurrency(s.dueNow.total)}</strong>
+                {inv.kind === 'BANK' ? ` (Interest ${formatCurrency(s.dueNow.interest)} + Principal ${formatCurrency(s.dueNow.principal)})` : ''}
+              </span>
+            )}
           </div>
           <button className="btn-secondary text-sm" onClick={onStatement}>Download Statement</button>
         </div>
@@ -635,6 +650,7 @@ function HistoryModal({
                     {tx.split && (
                       <p className="text-xs text-brand-500">
                         Interest {formatCurrency(tx.split.interest)} + Principal {formatCurrency(tx.split.principal)}
+                        {tx.split.advance ? ` + ${formatCurrency(tx.split.advance)} advance (used on the next EMI date)` : ''}
                       </p>
                     )}
                     {tx.notes && <p className="text-xs text-brand-500">{tx.notes}</p>}

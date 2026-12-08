@@ -41,9 +41,12 @@ type InvestorRow = Prisma.InvestorGetPayload<{ include: { transactions: true } }
 const isCompleted = (status: string) => status !== 'ACTIVE';
 
 function termsOf(inv: InvestorRow | Prisma.InvestorGetPayload<object>): FinanceTerms {
+  const kind = (inv.kind === 'BANK' ? 'BANK' : 'INVESTOR') as InvestmentKind;
   return {
-    kind: (inv.kind === 'BANK' ? 'BANK' : 'INVESTOR') as InvestmentKind,
-    monthlyRate: inv.monthlyRate != null ? num(inv.monthlyRate) : null,
+    kind,
+    // Both kinds use % per month. An old bank record with only a yearly rate is shown per month.
+    monthlyRate:
+      inv.monthlyRate != null ? num(inv.monthlyRate) : kind === 'BANK' && inv.annualRate != null ? Math.round((num(inv.annualRate) / 12) * 1000) / 1000 : null,
     annualRate: inv.annualRate != null ? num(inv.annualRate) : null,
     tenureMonths: inv.tenureMonths,
     emiAmount: inv.emiAmount != null ? num(inv.emiAmount) : null,
@@ -87,7 +90,7 @@ export class InvestorsService {
 
   private validateTerms(kind: InvestmentKind, dto: Partial<CreateInvestorDto>) {
     if (kind === 'BANK') {
-      if (dto.annualRate == null) throw new BadRequestException('Enter the bank interest rate (% per year).');
+      if (dto.monthlyRate == null) throw new BadRequestException('Enter the bank interest rate (% per month).');
       if (!dto.tenureMonths) throw new BadRequestException('Enter the number of EMIs (months).');
     } else if (dto.monthlyRate == null) {
       throw new BadRequestException('Enter the interest rate (% per month). Use 0 if there is no interest.');
@@ -107,7 +110,7 @@ export class InvestorsService {
     let emiAmount = dto.emiAmount ?? null;
     let emiStartDate = dto.emiStartDate ? new Date(dto.emiStartDate) : null;
     if (kind === 'BANK') {
-      if (!emiAmount && initialInvestment) emiAmount = emiFor(initialInvestment, dto.annualRate ?? 0, dto.tenureMonths ?? 0);
+      if (!emiAmount && initialInvestment) emiAmount = emiFor(initialInvestment, dto.monthlyRate ?? 0, dto.tenureMonths ?? 0);
       if (!emiStartDate) emiStartDate = addMonths(start, 1);
     }
 
@@ -121,8 +124,8 @@ export class InvestorsService {
           address: dto.address?.trim() || null,
           panNumber: dto.panNumber?.trim() || null,
           bankDetails: dto.bankDetails?.trim() || null,
-          monthlyRate: kind === 'INVESTOR' ? decimalOrNull(dto.monthlyRate ?? null) : null,
-          annualRate: kind === 'BANK' ? decimalOrNull(dto.annualRate ?? null) : null,
+          monthlyRate: decimalOrNull(dto.monthlyRate ?? null),
+          annualRate: null,
           tenureMonths: kind === 'BANK' ? dto.tenureMonths ?? null : null,
           emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
           emiStartDate: kind === 'BANK' ? emiStartDate : null,
@@ -201,8 +204,7 @@ export class InvestorsService {
       if (bad) throw new BadRequestException(`This has ${entryLabel(existing.kind as InvestmentKind, bad.type as EntryType)} entries, so it cannot be changed to ${kind === 'BANK' ? 'Bank Finance' : 'Investor'}.`);
     }
     const merged = {
-      monthlyRate: dto.monthlyRate !== undefined ? dto.monthlyRate : existing.monthlyRate != null ? num(existing.monthlyRate) : null,
-      annualRate: dto.annualRate !== undefined ? dto.annualRate : existing.annualRate != null ? num(existing.annualRate) : null,
+      monthlyRate: dto.monthlyRate !== undefined ? dto.monthlyRate : termsOf(existing).monthlyRate ?? null,
       tenureMonths: dto.tenureMonths !== undefined ? dto.tenureMonths : existing.tenureMonths,
     };
     this.validateTerms(kind, merged);
@@ -211,7 +213,7 @@ export class InvestorsService {
     if (kind === 'BANK' && dto.emiAmount === null) {
       // Cleared by the user: work it out again from the loan received.
       const received = existing.transactions.filter((t) => t.type === 'INVESTMENT').reduce((s, t) => s + num(t.amount), 0);
-      emiAmount = emiFor(received, merged.annualRate ?? 0, merged.tenureMonths ?? 0) || null;
+      emiAmount = emiFor(received, merged.monthlyRate ?? 0, merged.tenureMonths ?? 0) || null;
     }
 
     await this.prisma.investor.update({
@@ -224,8 +226,9 @@ export class InvestorsService {
         address: dto.address !== undefined ? dto.address?.trim() || null : undefined,
         panNumber: dto.panNumber !== undefined ? dto.panNumber?.trim() || null : undefined,
         bankDetails: dto.bankDetails !== undefined ? dto.bankDetails?.trim() || null : undefined,
-        monthlyRate: kind === 'INVESTOR' ? decimalOrNull(dto.monthlyRate) : null,
-        annualRate: kind === 'BANK' ? decimalOrNull(dto.annualRate) : null,
+        monthlyRate: decimalOrNull(dto.monthlyRate),
+        // Once a monthly rate is saved, the old yearly rate is no longer used.
+        annualRate: dto.monthlyRate !== undefined ? null : undefined,
         tenureMonths: kind === 'BANK' ? dto.tenureMonths : null,
         emiAmount: kind === 'BANK' ? decimalOrNull(emiAmount) : null,
         emiStartDate: kind === 'BANK' ? (dto.emiStartDate !== undefined ? (dto.emiStartDate ? new Date(dto.emiStartDate) : null) : undefined) : null,
@@ -492,7 +495,7 @@ export class InvestorsService {
         kind: terms.kind,
         status: isCompleted(inv.status) ? 'SETTLED' : 'ACTIVE',
         settledAt: inv.settledAt,
-        rate: terms.kind === 'BANK' ? `${terms.annualRate ?? 0}% / year` : `${terms.monthlyRate ?? 0}% / month`,
+        rate: `${terms.monthlyRate ?? 0}% / month`,
         ...s,
         splits: undefined,
         period: { received: round(period.received), interestPaid: round(period.interestPaid), principalRepaid: round(period.principalRepaid) },
@@ -517,6 +520,8 @@ export class InvestorsService {
         interestPaid: total((r) => r.interestPaid),
         investorInterestLeft: total((r) => Math.max(0, r.interestLeft), isInv),
         bankInterestLeft: total((r) => r.interestLeft, isBank),
+        dueNow: total((r) => (r.status === 'ACTIVE' ? r.dueNow.total : 0)),
+        bankDueNow: total((r) => (r.status === 'ACTIVE' ? r.dueNow.total : 0), isBank),
         active: rows.filter((r) => r.status === 'ACTIVE').length,
         settled: rows.filter((r) => r.status === 'SETTLED').length,
         period: {
@@ -544,6 +549,7 @@ export class InvestorsService {
           <td style="text-align:right;font-weight:700">${rupees(x.principalLeft)}</td>
           <td style="text-align:right">${rupees(x.interestPaid)}</td>
           <td style="text-align:right">${x.kind === 'BANK' ? `${rupees(x.interestLeft)}<br/><span style="color:#6b7280;font-size:10px">in future EMIs</span>` : rupees(Math.max(0, x.interestLeft))}</td>
+          <td style="text-align:right;font-weight:700;color:${x.status === 'ACTIVE' && x.dueNow.total > 0 ? '#b91c1c' : '#166534'}">${x.status === 'ACTIVE' ? rupees(x.dueNow.total) : '-'}${x.kind === 'BANK' && x.dueNow.total > 0 ? `<br/><span style="color:#6b7280;font-size:10px;font-weight:400">Int ${rupees(x.dueNow.interest)} + Prin ${rupees(x.dueNow.principal)}</span>` : ''}</td>
         </tr>`,
       )
       .join('');
@@ -570,11 +576,11 @@ export class InvestorsService {
           <div><div class="label">Total received</div><div class="value">${rupees(t.principalReceived)}</div><div style="font-size:10px;color:#6b7280">Bank ${rupees(t.fromBanks)} · Investors ${rupees(t.fromInvestors)}</div></div>
           <div><div class="label">Principal repaid</div><div class="value">${rupees(t.principalRepaid)}</div></div>
           <div><div class="label">Principal left</div><div class="value" style="color:#b91c1c">${rupees(t.principalLeft)}</div></div>
-          <div><div class="label">Interest paid</div><div class="value">${rupees(t.interestPaid)}</div><div style="font-size:10px;color:#6b7280">Investor interest due now ${rupees(t.investorInterestLeft)}</div></div>
+          <div><div class="label">Interest paid</div><div class="value">${rupees(t.interestPaid)}</div><div style="font-size:10px;color:#6b7280">Due now (incl. carried forward) ${rupees(t.dueNow)}</div></div>
         </div>
         <p style="font-size:11px;margin:4px 0 14px">In this period: received ${rupees(t.period.received)} · interest paid ${rupees(t.period.interestPaid)} · principal repaid ${rupees(t.period.principalRepaid)} · ${t.active} active, ${t.settled} settled.</p>
-        <table><thead><tr><th>Name</th><th>Status</th><th style="text-align:right">Received</th><th style="text-align:right">Principal repaid</th><th style="text-align:right">Principal left</th><th style="text-align:right">Interest paid</th><th style="text-align:right">Interest left</th></tr></thead>
-        <tbody>${rowHtml || '<tr><td colspan="7" style="text-align:center;color:#6b7280;padding:16px">No investors or bank finance yet.</td></tr>'}</tbody></table>
+        <table><thead><tr><th>Name</th><th>Status</th><th style="text-align:right">Received</th><th style="text-align:right">Principal repaid</th><th style="text-align:right">Principal left</th><th style="text-align:right">Interest paid</th><th style="text-align:right">Interest left</th><th style="text-align:right">Due now</th></tr></thead>
+        <tbody>${rowHtml || '<tr><td colspan="8" style="text-align:center;color:#6b7280;padding:16px">No investors or bank finance yet.</td></tr>'}</tbody></table>
         <h3 style="font-size:13px;margin:20px 0 8px;color:#80011f">Payment history</h3>
         <table><thead><tr><th>Date</th><th>Name</th><th>Entry</th><th>In/Out</th><th style="text-align:right">Amount</th><th>Mode</th><th>Ref No</th></tr></thead>
         <tbody>${historyHtml || '<tr><td colspan="7" style="text-align:center;color:#6b7280;padding:16px">No payments in this period.</td></tr>'}</tbody></table>
@@ -600,7 +606,7 @@ export class InvestorsService {
       )
       .join('');
     const terms = bank
-      ? `${inv.annualRate ?? 0}% per year · EMI ${rupees(s.emi?.amount ?? 0)} × ${inv.tenureMonths ?? '-'} months${inv.emiStartDate ? ` from ${ymd(inv.emiStartDate)}` : ''}`
+      ? `${inv.monthlyRate ?? 0}% per month · EMI ${rupees(s.emi?.amount ?? 0)} × ${inv.tenureMonths ?? '-'} months${inv.emiStartDate ? ` from ${ymd(inv.emiStartDate)}` : ''}`
       : `${inv.monthlyRate ?? 0}% per month on the principal left`;
 
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Statement - ${escapeHtml(inv.name)}</title>
@@ -622,7 +628,7 @@ export class InvestorsService {
           <div><div class="label">Principal repaid</div><div class="value">${rupees(s.principalRepaid)}</div></div>
           <div><div class="label">Principal left</div><div class="value" style="color:#b91c1c">${rupees(s.principalLeft)}</div></div>
           <div><div class="label">Interest paid</div><div class="value">${rupees(s.interestPaid)}</div></div>
-          <div><div class="label">${bank ? 'Interest in future EMIs' : 'Interest due now'}</div><div class="value">${rupees(Math.max(0, s.interestLeft))}</div></div>
+          <div><div class="label">Due now</div><div class="value" style="color:#b91c1c">${rupees(s.dueNow.total)}</div>${bank && s.dueNow.total > 0 ? `<div style="font-size:10px;color:#6b7280">Interest ${rupees(s.dueNow.interest)} + Principal ${rupees(s.dueNow.principal)}</div>` : ''}</div>
         </div>
         <h3 style="font-size:14px;margin:18px 0 8px;color:#80011f">Entries</h3>
         <table><thead><tr><th>Date</th><th>Entry</th><th style="text-align:right">Amount</th><th>Mode</th><th>Ref No</th><th>Notes</th></tr></thead>

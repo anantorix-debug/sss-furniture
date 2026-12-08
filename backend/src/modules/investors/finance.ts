@@ -3,9 +3,12 @@
  *
  * INVESTOR (a person): interest is a % per month on the principal still left, counted by
  *   day with 30 days = 1 month, from the day the money came in until today (or until the
- *   day it was settled).
- * BANK (bank finance): repaid by EMI. Each EMI first pays the month's interest on the
- *   principal left (yearly rate / 12), and the rest of it reduces the principal.
+ *   day it was settled). Unpaid interest keeps adding up.
+ * BANK (bank finance): a fixed EMI, interest % per month. On each EMI date the bank charges
+ *   that month's interest on the principal still left, and the rest of the EMI is that
+ *   month's principal. Whatever is not paid (interest and principal) carries forward and is
+ *   added to the next month. A payment clears the oldest dues first: interest, then
+ *   principal. Money paid before a due date waits as an advance and is used on that date.
  *
  * Old "PAYOUT" entries (from the profit-share days) count as interest paid.
  */
@@ -23,7 +26,9 @@ export interface FinanceEntry {
 
 export interface FinanceTerms {
   kind: InvestmentKind;
+  /** % per month (investors, and bank finance). */
   monthlyRate?: number | null;
+  /** Old bank records only: % per year, used when no monthly rate is set. */
   annualRate?: number | null;
   tenureMonths?: number | null;
   emiAmount?: number | null;
@@ -34,28 +39,35 @@ export interface FinanceTerms {
 export interface EmiSplit {
   interest: number;
   principal: number;
+  /** Part of the payment not used yet (paid before its due date). */
+  advance?: number;
 }
 
 export interface FinanceSummary {
   principalReceived: number;
   principalRepaid: number;
   principalLeft: number;
-  /** INVESTOR: interest built up to date. BANK: interest paid so far (it is charged inside each EMI). */
+  /** Interest charged up to today. */
   interestDue: number;
   interestPaid: number;
-  /** INVESTOR: interest due but not paid yet. BANK: interest inside the EMIs still to come. */
+  /** INVESTOR: interest due but not paid yet (negative = paid ahead). BANK: interest in the EMIs still to come. */
   interestLeft: number;
   /** INVESTOR: interest for one month on today's principal left. BANK: the EMI. */
   monthlyPayment: number;
+  /** What should be paid today, including anything carried forward from earlier months. */
+  dueNow: { interest: number; principal: number; total: number };
+  /** Paid before its due date, waiting to be used (bank). */
+  advance: number;
   emi: null | {
     amount: number;
     paid: number;
     tenure: number | null;
     left: number | null;
     nextDate: string | null;
+    /** EMIs (months) not fully paid. */
     overdue: number;
   };
-  /** How each EMI entry was split, by entry id. */
+  /** How each payment entry was used, by entry id (bank). */
   splits: Record<string, EmiSplit>;
   canSettle: boolean;
 }
@@ -93,10 +105,16 @@ export function entryLabel(kind: InvestmentKind, type: EntryType) {
   }
 }
 
-/** Standard EMI for a loan. */
-export function emiFor(principal: number, annualRate: number, months: number) {
+/** Monthly interest rate (as a fraction) for bank finance. */
+export function bankMonthlyRate(terms: Pick<FinanceTerms, 'monthlyRate' | 'annualRate'>) {
+  if (terms.monthlyRate != null) return Number(terms.monthlyRate) / 100;
+  return Number(terms.annualRate ?? 0) / 1200;
+}
+
+/** Standard EMI for a loan, with the interest rate in % per month. */
+export function emiFor(principal: number, monthlyRatePercent: number, months: number) {
   if (principal <= 0 || months <= 0) return 0;
-  const r = annualRate / 1200;
+  const r = monthlyRatePercent / 100;
   if (r === 0) return round(principal / months);
   const f = Math.pow(1 + r, months);
   return round((principal * r * f) / (f - 1));
@@ -140,14 +158,17 @@ function investorSummary(terms: FinanceTerms, entries: FinanceEntry[], asOf: Dat
   if (lastDay !== null && end > lastDay) accrued += Math.max(0, balance) * rate * ((end - lastDay) / 30);
 
   const principalLeft = round(Math.max(0, received - repaid));
+  const interestLeft = round(accrued - interestPaid);
   return {
     principalReceived: round(received),
     principalRepaid: round(repaid),
     principalLeft,
     interestDue: round(accrued),
     interestPaid: round(interestPaid),
-    interestLeft: round(accrued - interestPaid),
+    interestLeft,
     monthlyPayment: round(principalLeft * rate),
+    dueNow: { interest: Math.max(0, interestLeft), principal: 0, total: Math.max(0, interestLeft) },
+    advance: 0,
     emi: null,
     splits: {},
     canSettle: received > 0 && principalLeft < 1,
@@ -155,41 +176,113 @@ function investorSummary(terms: FinanceTerms, entries: FinanceEntry[], asOf: Dat
 }
 
 function bankSummary(terms: FinanceTerms, entries: FinanceEntry[], asOf: Date): FinanceSummary {
-  const r = Number(terms.annualRate ?? 0) / 1200;
-  let balance = 0;
+  const r = bankMonthlyRate(terms);
+  const tenure = terms.tenureMonths ?? null;
+  const today = dayNumber(asOf);
+
   let received = 0;
-  let repaid = 0;
+  let principalOut = 0; // principal not yet repaid (includes principal that is due but unpaid)
+  let principalDue = 0; // principal that fell due and is not paid yet
+  let interestDue = 0; // interest that fell due and is not paid yet
+  let interestCharged = 0;
   let interestPaid = 0;
+  let principalRepaid = 0;
   let emisPaid = 0;
   const splits: Record<string, EmiSplit> = {};
+  const advance: { id: string; left: number }[] = []; // payments waiting for a due date
+  const split = (id: string) => (splits[id] ??= { interest: 0, principal: 0 });
 
-  for (const e of ordered(entries)) {
+  const received0 = entries.filter((e) => e.type === 'INVESTMENT').reduce((t, e) => t + e.amount, 0);
+  const emiAmount = Number(terms.emiAmount ?? 0) || emiFor(received0, r * 100, Number(tenure ?? 0));
+
+  // Use waiting advances on whatever is due: interest first, then principal.
+  const useAdvance = () => {
+    while (advance.length && (interestDue > 0.005 || principalDue > 0.005)) {
+      const a = advance[0];
+      const toInterest = Math.min(a.left, Math.max(0, interestDue));
+      interestDue -= toInterest;
+      a.left -= toInterest;
+      const toPrincipal = Math.min(a.left, principalDue);
+      principalDue -= toPrincipal;
+      principalOut -= toPrincipal;
+      a.left -= toPrincipal;
+      split(a.id).interest += toInterest;
+      split(a.id).principal += toPrincipal;
+      interestPaid += toInterest;
+      principalRepaid += toPrincipal;
+      if (a.left <= 0.005) advance.shift();
+    }
+  };
+
+  // Due dates up to today, merged with the payment entries in date order (dues first on the same day).
+  type Step = { day: number; due?: number; entry?: FinanceEntry };
+  const steps: Step[] = [];
+  if (terms.emiStartDate) {
+    for (let k = 0; ; k++) {
+      const d = addMonths(terms.emiStartDate, k);
+      if (dayNumber(d) > today) break;
+      if (tenure && k >= tenure) break;
+      steps.push({ day: dayNumber(d), due: k });
+      if (k > 1200) break;
+    }
+  }
+  for (const e of ordered(entries)) steps.push({ day: dayNumber(e.date), entry: e });
+  // Same day: money received first, then the EMI falls due, then payments (so a payment on the due date pays it).
+  const rank = (s: Step) => (s.entry?.type === 'INVESTMENT' ? 0 : s.due !== undefined ? 1 : 2);
+  steps.sort((a, b) => a.day - b.day || rank(a) - rank(b));
+
+  let duesSoFar = 0;
+  for (const s of steps) {
+    if (s.due !== undefined) {
+      duesSoFar++;
+      const interest = round(Math.max(0, principalOut) * r);
+      const notYetDue = Math.max(0, principalOut - principalDue);
+      const last = tenure != null && s.due === tenure - 1;
+      const principal = last ? notYetDue : Math.min(notYetDue, Math.max(0, emiAmount - interest));
+      interestCharged += interest;
+      interestDue += interest;
+      principalDue += round(principal);
+      useAdvance();
+      continue;
+    }
+    const e = s.entry!;
     if (e.type === 'INVESTMENT') {
-      balance += e.amount;
       received += e.amount;
+      principalOut += e.amount;
     } else if (e.type === 'EMI') {
       emisPaid++;
-      const interest = round(Math.min(e.amount, Math.max(0, balance) * r));
-      const principal = round(Math.min(Math.max(0, balance), e.amount - interest));
-      splits[e.id] = { interest, principal };
-      balance -= principal;
-      repaid += principal;
-      interestPaid += interest;
+      split(e.id);
+      advance.push({ id: e.id, left: e.amount });
+      useAdvance();
     } else if (e.type === 'PRINCIPAL') {
-      balance -= e.amount;
-      repaid += e.amount;
+      // A prepayment clears any principal that is due, and reduces the loan.
+      const amount = Math.min(e.amount, Math.max(0, principalOut));
+      principalDue = Math.max(0, principalDue - amount);
+      principalOut -= amount;
+      principalRepaid += amount;
     } else {
-      interestPaid += e.amount; // INTEREST (bank charges) or an old PAYOUT
+      // INTEREST (bank charges or extra interest) or an old PAYOUT
+      interestDue -= e.amount;
+      interestPaid += e.amount;
     }
   }
 
-  const principalLeft = round(Math.max(0, balance));
-  const emiAmount = Number(terms.emiAmount ?? 0) || emiFor(received, Number(terms.annualRate ?? 0), Number(terms.tenureMonths ?? 0));
+  const advanceLeft = advance.reduce((t, a) => t + a.left, 0);
+  for (const a of advance) split(a.id).advance = round(a.left);
+  for (const id of Object.keys(splits)) {
+    splits[id].interest = round(splits[id].interest);
+    splits[id].principal = round(splits[id].principal);
+  }
 
-  // Interest still inside the EMIs to come, following the schedule from today's principal left.
+  const principalLeft = round(Math.max(0, principalOut));
+  const dueInterest = round(Math.max(0, interestDue));
+  const duePrincipal = round(Math.max(0, principalDue));
+  const dueTotal = round(dueInterest + duePrincipal);
+
+  // Interest still to come in the EMIs after today, from the principal not yet due.
   let futureInterest = 0;
   let emisLeft: number | null = 0;
-  let bal = principalLeft;
+  let bal = Math.max(0, principalOut - principalDue);
   while (bal > 0.5) {
     const interest = bal * r;
     if (emiAmount <= interest) {
@@ -201,36 +294,30 @@ function bankSummary(terms: FinanceTerms, entries: FinanceEntry[], asOf: Date): 
     emisLeft!++;
     if (emisLeft! > 1200) break;
   }
+  if (tenure != null && emisLeft != null) emisLeft = Math.min(emisLeft, Math.max(0, tenure - duesSoFar));
 
   let nextDate: string | null = null;
-  let overdue = 0;
-  if (terms.emiStartDate && principalLeft > 0.5) {
-    nextDate = addMonths(terms.emiStartDate, emisPaid).toISOString().slice(0, 10);
-    // EMIs that should have been paid by today.
-    const start = terms.emiStartDate;
-    let expected = 0;
-    if (dayNumber(asOf) >= dayNumber(start)) {
-      expected = (asOf.getUTCFullYear() - start.getUTCFullYear()) * 12 + (asOf.getUTCMonth() - start.getUTCMonth()) + (asOf.getUTCDate() >= start.getUTCDate() ? 1 : 0);
-    }
-    if (terms.tenureMonths) expected = Math.min(expected, terms.tenureMonths);
-    overdue = Math.max(0, expected - emisPaid);
+  if (terms.emiStartDate && principalLeft > 0.5 && (tenure == null || duesSoFar < tenure)) {
+    nextDate = addMonths(terms.emiStartDate, duesSoFar).toISOString().slice(0, 10);
   }
 
   return {
     principalReceived: round(received),
-    principalRepaid: round(repaid),
+    principalRepaid: round(principalRepaid),
     principalLeft,
-    interestDue: round(interestPaid),
+    interestDue: round(interestCharged),
     interestPaid: round(interestPaid),
     interestLeft: round(futureInterest),
     monthlyPayment: round(emiAmount),
+    dueNow: { interest: dueInterest, principal: duePrincipal, total: dueTotal },
+    advance: round(advanceLeft),
     emi: {
       amount: round(emiAmount),
       paid: emisPaid,
-      tenure: terms.tenureMonths ?? null,
+      tenure,
       left: emisLeft,
       nextDate,
-      overdue,
+      overdue: dueTotal > 0.5 && emiAmount > 0 ? Math.ceil(dueTotal / emiAmount - 0.001) : 0,
     },
     splits,
     canSettle: received > 0 && principalLeft < 1,

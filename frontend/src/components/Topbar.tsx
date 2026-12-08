@@ -110,7 +110,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
       <div className="flex-1" />
 
       {/* Live Sensex / Profit & Loss Ticker */}
-      {isManagement && sensex && (
+      {isManagement && sensex && (() => { const pnlZero = Number(sensex.monthProfit) === 0; return (
         <Link
           href="/reports"
           className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all text-xs group shrink-0 shadow-2xs"
@@ -119,12 +119,12 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
           <span className="relative flex h-2 w-2">
             <span
               className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                sensex.isProfit ? 'bg-emerald-400' : 'bg-red-400'
+                pnlZero ? 'bg-slate-300' : sensex.isProfit ? 'bg-emerald-400' : 'bg-red-400'
               }`}
             />
             <span
               className={`relative inline-flex rounded-full h-2 w-2 ${
-                sensex.isProfit ? 'bg-emerald-500' : 'bg-red-500'
+                pnlZero ? 'bg-slate-400' : sensex.isProfit ? 'bg-emerald-500' : 'bg-red-500'
               }`}
             />
           </span>
@@ -133,14 +133,16 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
           </span>
           <span
             className={`font-mono font-bold text-xs ${
-              sensex.isProfit ? 'text-emerald-700' : 'text-red-600'
+              pnlZero ? 'text-slate-500' : sensex.isProfit ? 'text-emerald-700' : 'text-red-600'
             }`}
           >
             {formatCurrency(sensex.monthProfit)}
           </span>
           <span
             className={`text-[10px] px-1.5 py-0.2 rounded font-semibold ${
-              sensex.isProfit
+              pnlZero
+                ? 'bg-slate-100 text-slate-500'
+                : sensex.isProfit
                 ? 'bg-emerald-100/80 text-emerald-800'
                 : 'bg-red-100/80 text-red-800'
             }`}
@@ -148,7 +150,7 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
             {sensex.profitMargin > 0 ? `+${sensex.profitMargin}%` : `${sensex.profitMargin}%`}
           </span>
         </Link>
-      )}
+      ); })()}
 
       {/* Dual Global Search: Model No & Voucher No */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink min-w-0">

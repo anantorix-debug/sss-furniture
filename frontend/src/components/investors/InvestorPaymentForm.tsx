@@ -22,7 +22,7 @@ const TYPE_OPTIONS: Record<InvestmentKind, { value: InvestorTransactionType; lab
     { value: 'INVESTMENT', label: 'Money received (principal)', help: 'More money the investor puts into the business.' },
   ],
   BANK: [
-    { value: 'EMI', label: 'EMI payment', help: 'Split into interest and principal automatically.' },
+    { value: 'EMI', label: 'EMI payment', help: 'Pays what is due: interest first, then principal. Unpaid amounts carry forward to the next month.' },
     { value: 'PRINCIPAL', label: 'Principal prepayment', help: 'Extra amount paid to reduce the loan.' },
     { value: 'INTEREST', label: 'Interest / bank charges', help: 'Extra interest or charges outside the EMI.' },
     { value: 'INVESTMENT', label: 'Loan amount received', help: 'Money received from the bank.' },
@@ -83,8 +83,8 @@ export function InvestorPaymentForm({
     if (!s) return 0;
     if (type === 'INTEREST' && kind === 'INVESTOR') return Math.max(0, s.interestLeft);
     if (type === 'PRINCIPAL') return s.principalLeft;
-    // The last EMI is only what is left plus that month's interest.
-    if (type === 'EMI') return Math.min(s.emi?.amount ?? 0, s.principalLeft * (1 + (investor?.annualRate ?? 0) / 1200));
+    // Everything due now (carried forward included); when nothing is due, the next EMI.
+    if (type === 'EMI') return s.dueNow.total > 0 ? s.dueNow.total : Math.max(0, Math.min(s.emi?.amount ?? 0, s.principalLeft * (1 + (investor?.monthlyRate ?? 0) / 100)) - s.advance);
     return 0;
   }, [s, type, kind, investor]);
 
@@ -171,6 +171,21 @@ export function InvestorPaymentForm({
               <>
                 <span className="text-brand-600">EMI</span>
                 <strong className="text-right">{formatCurrency(s.emi?.amount ?? 0)}</strong>
+                <span className={s.dueNow.total > 0 ? 'text-red-700' : 'text-brand-600'}>Due now</span>
+                <strong className={`text-right ${s.dueNow.total > 0 ? 'text-red-700' : ''}`}>
+                  {formatCurrency(s.dueNow.total)}
+                  {s.dueNow.total > 0 && (
+                    <span className="block text-xs font-normal">
+                      Interest {formatCurrency(s.dueNow.interest)} + Principal {formatCurrency(s.dueNow.principal)}
+                    </span>
+                  )}
+                </strong>
+                {s.advance > 0 && (
+                  <>
+                    <span className="text-brand-600">Paid in advance</span>
+                    <span className="text-right">{formatCurrency(s.advance)}</span>
+                  </>
+                )}
                 <span className="text-brand-600">EMIs paid</span>
                 <span className="text-right">
                   {s.emi?.paid ?? 0}

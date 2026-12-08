@@ -1156,7 +1156,7 @@ export interface InvestorTransaction {
   investorId: string;
   type: InvestorTransactionType;
   label?: string;
-  split?: { interest: number; principal: number } | null;
+  split?: { interest: number; principal: number; advance?: number } | null;
   date: string;
   amount: number;
   paymentMode?: string | null;
@@ -1178,6 +1178,10 @@ export interface InvestorSummary {
   interestLeft: number;
   /** Investor: one month's interest now. Bank: the EMI. */
   monthlyPayment: number;
+  /** To pay today, including anything carried forward from earlier months. */
+  dueNow: { interest: number; principal: number; total: number };
+  /** Bank: paid before its due date, used on that date. */
+  advance: number;
   emi: null | { amount: number; paid: number; tenure: number | null; left: number | null; nextDate: string | null; overdue: number };
   canSettle: boolean;
 }

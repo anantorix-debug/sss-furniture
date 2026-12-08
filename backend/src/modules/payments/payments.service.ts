@@ -106,7 +106,9 @@ export class PaymentsService {
         if (dateFilter && ((dateFilter.gte && t.date < dateFilter.gte) || (dateFilter.lte && t.date > dateFilter.lte))) continue;
         const split = splits[t.id];
         const label = entryLabel(kind, t.type as EntryType);
-        const detail = split ? `${label} (Interest ₹${split.interest.toLocaleString('en-IN')} + Principal ₹${split.principal.toLocaleString('en-IN')})` : label;
+        const detail = split
+          ? `${label} (Interest ₹${split.interest.toLocaleString('en-IN')} + Principal ₹${split.principal.toLocaleString('en-IN')}${split.advance ? ` + Advance ₹${split.advance.toLocaleString('en-IN')}` : ''})`
+          : label;
         investorPayments.push({
           id: t.id,
           source: kind === 'BANK' ? 'BANK_FINANCE' : 'INVESTOR',
