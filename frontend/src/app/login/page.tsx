@@ -13,11 +13,17 @@ const FEATURES = [
   { icon: ShieldCheck, text: 'Superadmin, Admin and Employee access control' },
 ];
 
-function Logo({ className = '' }: { className?: string }) {
+// Transparent logo, no box: white on the maroon panel, original dark colours on light backgrounds.
+function Logo({ className = '', onDark = false }: { className?: string; onDark?: boolean }) {
   return (
-    <div className={`rounded-2xl bg-[#f7f7f7] px-5 py-4 shadow-[0_10px_30px_-12px_rgba(0,0,0,0.45)] ring-1 ring-white/60 ${className}`}>
-      <Image src="/brand/sakthi-vinayaga.png" alt="Sakthi Vinayaga Industries" width={1600} height={492} className="h-auto w-full" priority />
-    </div>
+    <Image
+      src="/brand/sakthi-vinayaga.png"
+      alt="Sakthi Vinayaga Industries"
+      width={4154}
+      height={1279}
+      priority
+      className={`h-auto w-full ${onDark ? 'brightness-0 invert drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)]' : ''} ${className}`}
+    />
   );
 }
 
@@ -91,7 +97,7 @@ export default function LoginPage() {
           <div className="pointer-events-none absolute -top-24 -left-16 h-72 w-72 rounded-full bg-[#ff453a]/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-20 -right-20 h-64 w-64 rounded-full bg-brand-400/20 blur-3xl" />
 
-          <Logo className="relative mx-auto w-full max-w-[300px]" />
+          <Logo onDark className="relative mx-auto max-w-[300px]" />
 
           <div className="relative flex flex-col items-center gap-6 py-8 text-center">
             <h1 className="text-white text-[56px] font-extrabold tracking-tight leading-none">sSs</h1>
@@ -116,7 +122,7 @@ export default function LoginPage() {
 
         <div className="flex-1 flex items-center justify-center p-4 sm:p-8 md:p-12">
           <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-[18px]">
-            <Logo className="md:hidden mb-2" />
+            <Logo className="md:hidden mx-auto mb-2 max-w-[260px]" />
             <div>
               <h2 className="text-brand-900 text-[28px]">Welcome back</h2>
               <p className="text-ink-muted text-[13px] mt-1">Sign in to continue to your dashboard</p>
