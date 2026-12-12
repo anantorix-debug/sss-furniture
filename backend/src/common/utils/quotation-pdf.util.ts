@@ -37,8 +37,11 @@ export interface QuotationLine {
   imageUrl?: string | null;
 }
 
+/** Title of every customer / shop order PDF (never "Quotation"). */
+export const ORDER_PDF_TITLE = 'Estimate & Bill';
+
 export interface QuotationInput {
-  title: string; // QUOTATION / ORDER DETAILS
+  title: string; // ESTIMATE & BILL / ORDER DETAILS
   docNo: string; // Job No / Order ID
   date: Date;
   partyLabel: string; // Customer / Shop / Assigned to

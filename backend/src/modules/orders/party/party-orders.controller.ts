@@ -1,3 +1,4 @@
+import { ORDER_PDF_TITLE } from '../../../common/utils/quotation-pdf.util';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
@@ -354,11 +355,17 @@ export class PartyOrdersController {
 
   @Roles(Role.ADMIN)
   @Get(':id/pdf')
-  async downloadPdf(@Param('id') id: string, @Res() res: Response, @Query('recipientType') recipientType?: string) {
-    const buffer = await this.service.generatePdf(id, recipientType === 'employee' ? 'employee' : 'customer');
+  async downloadPdf(
+    @Param('id') id: string,
+    @Res() res: Response,
+    @Query('recipientType') recipientType?: string,
+  ) {
+    const isEmployee = recipientType === 'employee';
     const order = await this.service.findOne(id);
+    const buffer = await this.service.generatePdf(id, isEmployee ? 'employee' : 'customer');
+    const name = isEmployee ? 'Order Details' : ORDER_PDF_TITLE;
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Order Confirmation - ${order.jobNumber ?? order.id}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${name} - ${order.jobNumber ?? order.id}.pdf"`);
     res.send(buffer);
   }
 

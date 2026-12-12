@@ -52,7 +52,7 @@ export function ItemSpecsEditor({ value, onChange }: { value: ItemSpecs | undefi
   return (
     <details className="rounded-lg border border-brand-100 bg-brand-50/40">
       <summary className="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-brand-700">
-        Quotation details for PDF (optional){filled ? ` · ${filled} filled` : ''}
+        Estimate &amp; Bill details for PDF (optional){filled ? ` · ${filled} filled` : ''}
       </summary>
       <div className="px-3 pb-3 pt-1 space-y-3">
         {GROUPS.map((g) => (

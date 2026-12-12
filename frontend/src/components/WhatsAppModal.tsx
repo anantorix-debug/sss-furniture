@@ -119,7 +119,7 @@ export function WhatsAppModal({
       });
       if (!res.ok) throw new Error(`Failed to fetch PDF (${res.status})`);
       const blob = await res.blob();
-      setMediaFile(new File([blob], pdfFilename || 'Order Confirmation.pdf', { type: 'application/pdf' }));
+      setMediaFile(new File([blob], pdfFilename || 'Estimate & Bill.pdf', { type: 'application/pdf' }));
       setExtraMediaFiles([]);
     } catch (err) {
       console.error('attachOrderPdf failed:', err);

@@ -297,9 +297,17 @@ export function PartyOrderCard({
   const { hasRole } = useAuth();
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Shop PDF is always titled "Estimate & Bill" (never "Quotation").
+  function pdfOf() {
+    const label = 'Estimate & Bill';
+    const no = order.jobNumber ?? order.id;
+    return { url: `/party-orders/${order.id}/pdf`, filename: `${label} - ${no}.pdf`, title: `${label} - ${no}`, label };
+  }
+
   async function downloadOrderPdf() {
+    const pdf = pdfOf();
     const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}/party-orders/${order.id}/pdf`, {
+    const res = await fetch(`${API_BASE_URL}${pdf.url}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       credentials: 'include',
     });
@@ -307,19 +315,16 @@ export function PartyOrderCard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`;
+    a.download = pdf.filename;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   async function shareOrderPdf() {
     setNotice(null);
+    const pdf = pdfOf();
     try {
-      const result = await sharePdf(
-        `/party-orders/${order.id}/pdf`,
-        `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
-        `Order Confirmation - ${order.jobNumber ?? order.id}`,
-      );
+      const result = await sharePdf(pdf.url, pdf.filename, pdf.title);
       if (result === 'downloaded') setNotice('Sharing is not supported on this browser - the PDF was downloaded instead.');
     } catch {
       setNotice('Failed to share the PDF');
@@ -327,6 +332,7 @@ export function PartyOrderCard({
   }
 
   function handleSendWhatsApp() {
+    const pdf = pdfOf();
     openWhatsApp({
       recipientName: (order.shopName ?? '') || 'Shop',
       recipientPhone: order.phone ?? undefined,
@@ -336,18 +342,19 @@ export function PartyOrderCard({
         employee: buildPartyOrderMessage(order, 'employee'),
       },
       defaultImageUrl: '/wa-template.jpeg',
-      pdfUrl: `/party-orders/${order.id}/pdf`,
-      pdfFilename: `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
+      pdfUrl: pdf.url,
+      pdfFilename: pdf.filename,
     });
   }
 
   function handleSendPdfViaWhatsApp() {
+    const pdf = pdfOf();
     openWhatsApp({
       recipientName: (order.shopName ?? '') || 'Shop',
       recipientPhone: order.phone ?? undefined,
       defaultMessage: '',
-      pdfUrl: `/party-orders/${order.id}/pdf`,
-      pdfFilename: `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
+      pdfUrl: pdf.url,
+      pdfFilename: pdf.filename,
       autoAttachPdf: true,
     });
   }

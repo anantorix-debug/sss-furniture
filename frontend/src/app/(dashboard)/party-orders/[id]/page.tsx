@@ -82,10 +82,18 @@ function PartyOrderDetailContent() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  // Shop PDF is always titled "Estimate & Bill" (never "Quotation").
+  function pdfOf() {
+    const label = 'Estimate & Bill';
+    const no = order?.jobNumber ?? order?.id;
+    return { url: `/party-orders/${order?.id}/pdf`, filename: `${label} - ${no}.pdf`, title: `${label} - ${no}`, label };
+  }
+
   async function downloadOrderPdf() {
     if (!order) return;
+    const pdf = pdfOf();
     const token = getAccessToken();
-    const res = await fetch(`${API_BASE_URL}/party-orders/${order.id}/pdf`, {
+    const res = await fetch(`${API_BASE_URL}${pdf.url}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       credentials: 'include',
     });
@@ -93,39 +101,35 @@ function PartyOrderDetailContent() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`;
+    a.download = pdf.filename;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  // "Send PDF via WhatsApp" specifically - the PDF is the point, so it's
-  // fetched and attached automatically instead of leaving the sender to
-  // notice and click "Attach PDF" themselves - same flow as Customer Orders.
+  // "Send via WhatsApp" - the PDF is the point, so it's fetched and attached
+  // automatically - same flow as Customer Orders.
   function handleSendPdfViaWhatsApp() {
     if (!order) return;
+    const pdf = pdfOf();
     openWhatsApp({
       recipientName: order.shopName || 'Shop',
       recipientPhone: order.phone ?? undefined,
       // No caption text - this action sends only the PDF file itself.
       defaultMessage: '',
-      pdfUrl: `/party-orders/${order.id}/pdf`,
-      pdfFilename: `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
+      pdfUrl: pdf.url,
+      pdfFilename: pdf.filename,
       autoAttachPdf: true,
     });
   }
 
-  // Separate from both the send above and the in-popup attach -
-  // hands the PDF to the device's native share sheet, which doesn't depend
+  // Hands the PDF to the device's native share sheet, which doesn't depend
   // on the backend's own WhatsApp connection being up.
   async function shareOrderPdf() {
     if (!order) return;
     setNotice(null);
+    const pdf = pdfOf();
     try {
-      const result = await sharePdf(
-        `/party-orders/${order.id}/pdf`,
-        `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
-        `Order Confirmation - ${order.jobNumber ?? order.id}`,
-      );
+      const result = await sharePdf(pdf.url, pdf.filename, pdf.title);
       if (result === 'downloaded') setNotice('Sharing is not supported on this browser - the PDF was downloaded instead.');
     } catch {
       setNotice('Failed to share the PDF');
@@ -177,23 +181,23 @@ function PartyOrderDetailContent() {
                     employee: buildPartyOrderMessage(order, 'employee'),
                   },
                   defaultImageUrl: '/wa-template.jpeg',
-                  pdfUrl: `/party-orders/${order.id}/pdf`,
-                  pdfFilename: `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
+                  pdfUrl: pdfOf().url,
+                  pdfFilename: pdfOf().filename,
                 })
               }
               size="md"
             />
             <button className="btn-secondary" onClick={downloadOrderPdf}>
-              Download PDF
+              Download Estimate &amp; Bill
             </button>
             <button className="btn-secondary" onClick={() => setWorkTimelineOpen(true)}>
               Work Timeline
             </button>
             <button className="btn-secondary" onClick={handleSendPdfViaWhatsApp}>
-              Send PDF via WhatsApp
+              Send Estimate &amp; Bill via WhatsApp
             </button>
             <button className="btn-secondary" onClick={shareOrderPdf}>
-              Share PDF
+              Share Estimate &amp; Bill
             </button>
             <button className="btn-secondary" onClick={() => setEditOpen(true)}>
               Edit

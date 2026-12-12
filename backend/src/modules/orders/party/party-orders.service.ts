@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { buildQuotationHtml, readSpecs, type QuotationLine } from '../../../common/utils/quotation-pdf.util';
+import { buildQuotationHtml, ORDER_PDF_TITLE, readSpecs, type QuotationLine } from '../../../common/utils/quotation-pdf.util';
 import { cleanSpecs, specsKey } from '../customer/dto/item-specs.dto';
 import { isOldBalance, renderLedgerTables, type PdfLedgerEntry } from '../../../common/utils/old-balance.util';
 import { AuditService } from '../../audit/audit.service';
@@ -1081,7 +1081,7 @@ export class PartyOrdersService {
   // information is traditionally presented on paper, modernized with the
   // shop's existing banner/branding. One template for both Download PDF
   // and Send PDF via WhatsApp - not two.
-  // Order PDF (download / WhatsApp) in the SSS Quotation layout - see
+  // Order PDF (download / WhatsApp) - "Estimate & Bill" layout - see
   // CustomerOrdersService.generatePdf. Employee copy: no prices/payments.
   async generatePdf(id: string, recipientType: 'customer' | 'employee' = 'customer'): Promise<Buffer> {
     const order: any = await this.findOne(id);
@@ -1111,7 +1111,7 @@ export class PartyOrdersService {
           },
         ];
     const html = buildQuotationHtml({
-      title: isEmployee ? 'Order Details' : 'Quotation',
+      title: isEmployee ? 'Order Details' : ORDER_PDF_TITLE,
       docNo: order.jobNumber ?? order.cotNo ?? order.id,
       date: new Date(order.orderDate),
       partyLabel: isEmployee ? 'For' : 'Shop',
@@ -1129,12 +1129,12 @@ export class PartyOrdersService {
     if (!order.phone) {
       return { sent: false, reason: 'no_shop_phone' as const };
     }
-    const buffer = await this.generatePdf(id);
+    const buffer = await this.generatePdf(id, 'customer');
     return this.whatsapp.sendDocument(order.phone, {
       buffer,
-      filename: `Order Confirmation - ${order.jobNumber ?? order.id}.pdf`,
+      filename: `${ORDER_PDF_TITLE} - ${order.jobNumber ?? order.id}.pdf`,
       mimetype: 'application/pdf',
-      caption: `Order confirmation ${order.jobNumber ?? ''} - ${order.shopName} - SSS Furniture`,
+      caption: `${ORDER_PDF_TITLE} ${order.jobNumber ?? ''} - ${order.shopName} - SSS Furniture`,
     });
   }
 

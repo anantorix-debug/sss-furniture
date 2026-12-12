@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { buildQuotationHtml, readSpecs, type QuotationLine } from '../../../common/utils/quotation-pdf.util';
+import { buildQuotationHtml, ORDER_PDF_TITLE, readSpecs, type QuotationLine } from '../../../common/utils/quotation-pdf.util';
 import { cleanSpecs, specsKey } from './dto/item-specs.dto';
 import { AuditService } from '../../audit/audit.service';
 import { CarpenterService } from '../../carpenter/carpenter.service';
@@ -782,19 +782,12 @@ export class CustomerOrdersService {
   // every WhatsApp order-confirmation message; everything below it (item
   // boxes, payment summary, grand total) is generated from the real order
   // data instead of copied text.
-  // Order PDF (download / WhatsApp) - Estimate or Bill for the customer - one block
-  // per line with its spec boxes and price. The employee copy leaves out
-  // prices and payments.
-  /** Customer PDF kind: asked for explicitly, else Bill once delivered, Estimate before that. */
-  pdfDocType(order: { deliveryStatus?: string | null }, requested?: string | null): 'estimate' | 'bill' {
-    if (requested === 'bill' || requested === 'estimate') return requested;
-    return order.deliveryStatus === 'DELIVERED' ? 'bill' : 'estimate';
-  }
-
-  async generatePdf(id: string, recipientType: 'customer' | 'employee' = 'customer', docType?: 'estimate' | 'bill'): Promise<Buffer> {
+  // Order PDF (download / WhatsApp) - always titled "Estimate & Bill" for the
+  // customer - one block per line with its spec boxes and price. The
+  // employee copy leaves out prices and payments.
+  async generatePdf(id: string, recipientType: 'customer' | 'employee' = 'customer'): Promise<Buffer> {
     const order = await this.findOne(id);
     const isEmployee = recipientType === 'employee';
-    const kind = docType ?? this.pdfDocType(order);
     const gallery = ((order as any).galleryImages as Array<{ url: string; caption?: string | null; modelNo?: string | null }> ?? []);
 
     const lines: QuotationLine[] = order.items.length
@@ -834,7 +827,7 @@ export class CustomerOrdersService {
           },
         ];
     const html = buildQuotationHtml({
-      title: isEmployee ? 'Order Details' : kind === 'bill' ? 'Bill' : 'Estimate',
+      title: isEmployee ? 'Order Details' : ORDER_PDF_TITLE,
       docNo: order.jobNumber ?? order.orderId,
       date: order.orderDate,
       partyLabel: isEmployee ? 'For' : 'Customer',
@@ -853,14 +846,12 @@ export class CustomerOrdersService {
     if (!order.phone) {
       return { sent: false, reason: 'no_customer_phone' as const };
     }
-    const kind = this.pdfDocType(order);
-    const label = kind === 'bill' ? 'Bill' : 'Estimate';
-    const buffer = await this.generatePdf(id, 'customer', kind);
+    const buffer = await this.generatePdf(id, 'customer');
     return this.whatsapp.sendDocument(order.phone, {
       buffer,
-      filename: `${label} - ${order.orderId}.pdf`,
+      filename: `${ORDER_PDF_TITLE} - ${order.orderId}.pdf`,
       mimetype: 'application/pdf',
-      caption: `${label} ${order.orderId} - ${order.product} - SSS Furniture`,
+      caption: `${ORDER_PDF_TITLE} ${order.orderId} - ${order.product} - SSS Furniture`,
     });
   }
 }

@@ -342,15 +342,14 @@ function CustomerOrdersContent() {
     mutate();
   }
 
-  // Customer PDF comes as an Estimate (before delivery) or a Bill. 'auto' = Bill once delivered.
-  function pdfOf(order: CustomerOrder, kind: 'estimate' | 'bill' | 'auto' = 'auto') {
-    const k = kind === 'auto' ? (order.deliveryStatus === 'DELIVERED' ? 'bill' : 'estimate') : kind;
-    const label = k === 'bill' ? 'Bill' : 'Estimate';
-    return { url: `/customer-orders/${order.id}/pdf?type=${k}`, filename: `${label} - ${order.orderId}.pdf`, label };
+  // Customer PDF is always titled "Estimate & Bill".
+  function pdfOf(order: CustomerOrder) {
+    const label = 'Estimate & Bill';
+    return { url: `/customer-orders/${order.id}/pdf`, filename: `${label} - ${order.orderId}.pdf`, label };
   }
 
-  async function downloadOrderPdf(order: CustomerOrder, kind: 'estimate' | 'bill' = 'estimate') {
-    const doc = pdfOf(order, kind);
+  async function downloadOrderPdf(order: CustomerOrder) {
+    const doc = pdfOf(order);
     const token = getAccessToken();
     const res = await fetch(`${API_BASE_URL}${doc.url}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -391,8 +390,8 @@ function CustomerOrdersContent() {
   // attached automatically (autoAttachPdf) instead of making them notice
   // and click "Attach PDF" themselves - sending itself still only happens
   // when they click Send Message inside the popup.
-  function handleSendPdfViaWhatsApp(order: CustomerOrder, kind: 'estimate' | 'bill' = 'estimate') {
-    const doc = pdfOf(order, kind);
+  function handleSendPdfViaWhatsApp(order: CustomerOrder) {
+    const doc = pdfOf(order);
     openWhatsApp({
       recipientName: (order.customerName ?? '') || 'Customer',
       recipientPhone: order.phone ?? undefined,
@@ -579,11 +578,9 @@ function CustomerOrdersContent() {
                         { label: 'View Details', onClick: () => setViewTarget(order) },
                         { label: 'Payments', onClick: () => setPaymentsOrder(order) },
                         { label: 'Edit', onClick: () => openEdit(order) },
-                        { label: 'Download Estimate', onClick: () => downloadOrderPdf(order, 'estimate') },
-                        { label: 'Download Bill', onClick: () => downloadOrderPdf(order, 'bill') },
-                        { label: 'Send Estimate via WhatsApp', onClick: () => handleSendPdfViaWhatsApp(order, 'estimate') },
-                        { label: 'Send Bill via WhatsApp', onClick: () => handleSendPdfViaWhatsApp(order, 'bill') },
-                        { label: `Share ${pdfOf(order).label}`, onClick: () => shareOrderPdf(order) },
+                        { label: 'Download Estimate & Bill', onClick: () => downloadOrderPdf(order) },
+                        { label: 'Send Estimate & Bill via WhatsApp', onClick: () => handleSendPdfViaWhatsApp(order) },
+                        { label: 'Share Estimate & Bill', onClick: () => shareOrderPdf(order) },
                         {
                           label: 'Assign to Production',
                           onClick: () => setAssignTarget(order),

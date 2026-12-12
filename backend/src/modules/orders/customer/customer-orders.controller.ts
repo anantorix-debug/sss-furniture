@@ -1,3 +1,4 @@
+import { ORDER_PDF_TITLE } from '../../../common/utils/quotation-pdf.util';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
@@ -158,13 +159,11 @@ export class CustomerOrdersController {
     @Param('id') id: string,
     @Res() res: Response,
     @Query('recipientType') recipientType?: string,
-    @Query('type') type?: string,
   ) {
     const employee = recipientType === 'employee';
     const order = await this.service.findOne(id);
-    const docType = this.service.pdfDocType(order, type);
-    const buffer = await this.service.generatePdf(id, employee ? 'employee' : 'customer', docType);
-    const name = employee ? 'Order Details' : docType === 'bill' ? 'Bill' : 'Estimate';
+    const buffer = await this.service.generatePdf(id, employee ? 'employee' : 'customer');
+    const name = employee ? 'Order Details' : ORDER_PDF_TITLE;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${name} - ${order.orderId}.pdf"`);
     res.send(buffer);
